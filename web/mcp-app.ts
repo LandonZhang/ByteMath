@@ -5,10 +5,31 @@ import {
   type McpUiHostContext,
 } from '@modelcontextprotocol/ext-apps';
 import { encodePayload } from '../lib/link.ts';
+import type { Camera3D } from './render3d.ts';
 import { setHostTheme } from './theme.ts';
+
+interface GraphSnapshotState {
+  equations: string[];
+  parameters: Record<string, number>;
+  time_seconds: number;
+  width: number;
+  height: number;
+  panels: Array<
+    { rect: { x: number; y: number; w: number; h: number } } & (
+      | { mode: '2d'; x_range: number[]; y_range: number[] }
+      | { mode: '3d'; camera: Camera3D }
+    )
+  >;
+}
+
+interface GraphAttachment {
+  state: GraphSnapshotState;
+  image: { type: 'image'; mimeType: 'image/png'; data: string };
+}
 
 export interface GraphEditor {
   getRows(): string[];
+  captureSnapshot(): { state: GraphSnapshotState; png: Promise<Blob> };
   setRows(rows: string[]): void;
   onChange(callback: (rows: string[]) => void): void;
   onEdit(callback: () => void): void;
@@ -29,6 +50,19 @@ const COLLAPSE_ICON = icon('M13 6.5H9.5V3M3 9.5h3.5V13');
 
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(row => typeof row === 'string');
+
+function imageContent(png: Blob): Promise<GraphAttachment['image']> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = () => {
+      const result = reader.result;
+      if (typeof result !== 'string' || !result.startsWith('data:image/png;base64,')) reject(new Error('无法读取 PNG'));
+      else resolve({ type: 'image', mimeType: 'image/png', data: result.slice('data:image/png;base64,'.length) });
+    };
+    reader.readAsDataURL(png);
+  });
+}
 
 // SDK validation can materialize omitted optional keys as undefined. They
 // are not resets: host-context notifications contain only changed fields.
@@ -55,6 +89,8 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   const open = document.getElementById('app-open') as HTMLAnchorElement;
   const expand = document.getElementById('app-expand') as HTMLButtonElement;
   const reset = document.getElementById('app-reset') as HTMLButtonElement;
+  // 宿主可能继续使用包含旧版工具栏的页面。
+  const attach = document.getElementById('app-attach-graph') as HTMLButtonElement | null;
   // The page markup says "Expand" in text; swap in the icon before any host context.
   const labelExpand = (label: 'Expand' | 'Collapse') => {
     if (expand.getAttribute('aria-label') === label) return;
@@ -86,6 +122,10 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   let context: McpUiHostContext = {};
   let closing = false;
   let changingMode = false;
+  let attaching = false;
+  let attached: GraphAttachment | undefined;
+  let attachmentRevision = 0;
+  let contextWrites = Promise.resolve();
   let teardown: Promise<{}> | undefined;
   const events = new AbortController();
   let intersecting = true;
@@ -117,6 +157,10 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   function syncReset() {
     const original = originalRows();
     reset.hidden = !original || JSON.stringify(editor.getRows()) === source;
+    if (attach) {
+      attach.hidden = !hasResult;
+      attach.disabled = attaching;
+    }
   }
 
   function resetGraph() {
@@ -139,15 +183,77 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
       /* Persistence may be unavailable; the live graph still works. */
     }
     try {
-      await app.updateModelContext({ structuredContent: { equations: rows, share_url: open.href } });
+      await syncModelContext(rows, open.href);
       if (!closing && hasResult && source === publishedSource) status.textContent = '';
     } catch {
       if (!closing && hasResult && source === publishedSource) status.textContent = 'Edits could not sync';
     }
   }
 
+  function syncModelContext(rows: string[], shareUrl: string, attachment?: GraphAttachment) {
+    const writeSource = source;
+    // 宿主每次用新消息替换此卡片的完整上下文。串行写入，防止旧的编辑消息抢在截图之后覆盖它。
+    const write = contextWrites.then(async () => {
+      if (!connected || !hasResult || source !== writeSource || (attachment && closing)) return false;
+      const revision = attachmentRevision;
+      const snapshot = attachment ?? attached;
+      const modalities = app.getHostCapabilities()?.updateModelContext;
+      await app.updateModelContext({
+        ...(snapshot && {
+          content: modalities?.structuredContent
+            ? [snapshot.image]
+            : [snapshot.image, { type: 'text', text: JSON.stringify({ graph_snapshot: snapshot.state }) }],
+        }),
+        structuredContent: {
+          equations: rows,
+          share_url: shareUrl,
+          ...(snapshot && { graph_snapshot: snapshot.state }),
+        },
+      });
+      if (attachment && attachmentRevision === revision) attached = attachment;
+      return true;
+    });
+    contextWrites = write.then(
+      () => {},
+      () => {},
+    );
+    return write;
+  }
+
+  async function attachCurrentGraph() {
+    if (!hasResult || closing || attaching) return;
+    if (!app.getHostCapabilities()?.updateModelContext?.image) {
+      status.textContent = '当前宿主未声明支持图片附件。';
+      return;
+    }
+    attaching = true;
+    syncReset();
+    const captureSource = source;
+    status.textContent = '正在附上图表…';
+    try {
+      const { state, png } = editor.captureSnapshot();
+      const image = await imageContent(await png);
+      if (closing || !hasResult || captureSource !== source) return;
+      const rows = editor.getRows();
+      link(rows);
+      if (await syncModelContext(rows, open.href, { state, image })) {
+        if (!closing && hasResult && captureSource === source)
+          status.textContent = '已附上当前图，可以在对话中继续提问。';
+      }
+    } catch {
+      if (!closing && hasResult && captureSource === source) status.textContent = '未能附上当前图，请重试。';
+    } finally {
+      attaching = false;
+      if (!closing) syncReset();
+    }
+  }
+
   function hostContext(update: McpUiHostContext) {
     if (closing) return;
+    if (update['openai/modelContext'] === null) {
+      attached = undefined;
+      attachmentRevision++;
+    }
     const styles = update.styles
       ? {
           ...mergeDefined(context.styles, update.styles),
@@ -314,6 +420,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
     });
 
   reset.addEventListener('click', resetGraph, { signal: events.signal });
+  attach?.addEventListener('click', () => void attachCurrentGraph(), { signal: events.signal });
   async function requestMode(mode: 'inline' | 'fullscreen') {
     if (closing || !connected || changingMode || !context.availableDisplayModes?.includes(mode)) return;
     changingMode = true;

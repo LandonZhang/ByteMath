@@ -18,10 +18,40 @@ const tool = tools.tools.find((t: any) => t.name === 'show_graph');
 const resource = (await rpc('resources/read', { uri: tool._meta.ui.resourceUri })).contents[0];
 const result = await rpc('tools/call', { name: 'show_graph', arguments: { equations: ['a = 2', 'y = a sin(x)'] } });
 const inline = process.env.MCP_TEST_INLINE === '1';
+const previewTool = tools.tools.find((t: any) => t.name === 'render_graph_preview');
 if (inline) {
   assert.match(resource.text, /data-mcp-app data-mcp-inline/);
   assert.doesNotMatch(resource.text, /<script\b[^>]*\bsrc=|<link\b[^>]*\brel="stylesheet"/i);
   assert.deepEqual(resource._meta.ui.csp, { resourceDomains: ['blob:'], connectDomains: [] });
+  assert.ok(previewTool && !previewTool._meta?.ui, '草稿预览不打开交互卡片');
+  const preview = (view: string) =>
+    rpc('tools/call', {
+      name: 'render_graph_preview',
+      arguments: { equations: ['a = 0.32', 'y = a*x^2', view] },
+    });
+  const [wide, focused] = await Promise.all([
+    preview('view(x = -24..24, y = -16..16)'),
+    preview('view(x = -8..8, y = -2..15)'),
+  ]);
+  const wideImage = wide.content.find((block: any) => block.type === 'image');
+  const focusedImage = focused.content.find((block: any) => block.type === 'image');
+  assert.equal(wide.structuredContent.rendered, true);
+  assert.equal(focused.structuredContent.rendered, true);
+  assert.equal(focusedImage.mimeType, 'image/png');
+  assert.equal(Buffer.from(focusedImage.data, 'base64').subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.notEqual(wideImage.data, focusedImage.data, '改变视角后预览像素更新');
+  const state = focused.structuredContent.graph_snapshot;
+  assert.equal(state.parameters.a, 0.32);
+  assert.notDeepEqual(state.panels[0].x_range, wide.structuredContent.graph_snapshot.panels[0].x_range);
+  const invalid = await rpc('tools/call', {
+    name: 'render_graph_preview',
+    arguments: { equations: ['y = ('] },
+  });
+  assert.equal(invalid.structuredContent.rendered, false);
+  assert.equal(invalid.structuredContent.rows[0].status, 'error');
+  assert.ok(invalid.content.every((block: any) => block.type !== 'image'));
+} else {
+  assert.equal(previewTool, undefined, '未配置后台浏览器时不发布预览工具');
 }
 const browser = await chromium.launch({
   channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL,
@@ -119,7 +149,7 @@ try {
           response = {
             protocolVersion: message.params.protocolVersion,
             hostInfo: { name: 'test-host', version: '1' },
-            hostCapabilities: { openLinks: {}, updateModelContext: { structuredContent: {} } },
+            hostCapabilities: { openLinks: {}, updateModelContext: { structuredContent: {}, image: {} } },
             hostContext: {
               theme: 'dark',
               displayMode: 'inline',
@@ -173,6 +203,7 @@ try {
   );
   assert.equal(await frame.locator('#app-status').textContent(), 'Drawing graph…');
   assert.ok(await frame.locator('#app-reset').isHidden(), 'Reset waits for a confirmed graph');
+  assert.ok(await frame.locator('#app-attach-graph').isHidden(), '图像附件等待已确认的图表');
   await page.evaluate(() => (window as any).sendInput({ equations: ['a = 2', 'y = a sin(x)'] }));
   await frame.waitForFunction(() => document.getElementById('app-status')?.textContent === '');
   assert.ok(
@@ -243,6 +274,36 @@ try {
     'Replayed input preserves the editor',
   );
   assert.ok((await frame.locator('.eq-line').first().textContent())?.includes('3'), 'Replayed input preserves edits');
+
+  const attachGraph = frame.getByRole('button', { name: '附上当前图' });
+  await attachGraph.click();
+  await frame.getByText('已附上当前图，可以在对话中继续提问。').waitFor();
+  const firstSnapshot = await page.evaluate(
+    () => (window as any).messages.filter((m: any) => m.method === 'ui/update-model-context').at(-1).params,
+  );
+  assert.equal(firstSnapshot.content[0].mimeType, 'image/png');
+  const png = Buffer.from(firstSnapshot.content[0].data, 'base64');
+  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  const firstState = firstSnapshot.structuredContent.graph_snapshot;
+  assert.equal(png.readUInt32BE(16), firstState.width);
+  assert.equal(png.readUInt32BE(20), firstState.height);
+  assert.ok(Math.max(firstState.width, firstState.height) <= 1280);
+  assert.equal(firstState.parameters.a, 3);
+  assert.equal(firstState.panels[0].mode, '2d');
+
+  const canvas = await frame.locator('#gl').boundingBox();
+  assert.ok(canvas);
+  await page.mouse.move(canvas.x + canvas.width * 0.66, canvas.y + canvas.height * 0.66);
+  await page.mouse.wheel(0, -180);
+  await attachGraph.click();
+  await frame.getByText('已附上当前图，可以在对话中继续提问。').waitFor();
+  const zoomedSnapshot = await page.evaluate(
+    () => (window as any).messages.filter((m: any) => m.method === 'ui/update-model-context').at(-1).params,
+  );
+  const zoomedState = zoomedSnapshot.structuredContent.graph_snapshot;
+  assert.notDeepEqual(zoomedState.panels[0].x_range, firstState.panels[0].x_range, '截图记录手势后的实际视角');
+  assert.notEqual(zoomedSnapshot.content[0].data, firstSnapshot.content[0].data, '缩放改变实际截图');
+
   await frame.locator('.eq-slider input[type=range]').evaluate((input: HTMLInputElement) => {
     input.value = '4';
     input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -252,6 +313,13 @@ try {
       (m: any) => m.method === 'ui/update-model-context' && m.params.structuredContent.equations[0].includes('4'),
     ),
   );
+  const afterEdit = await page.evaluate(
+    () => (window as any).messages.filter((m: any) => m.method === 'ui/update-model-context').at(-1).params,
+  );
+  assert.equal(afterEdit.content[0].data, zoomedSnapshot.content[0].data);
+  assert.deepEqual(afterEdit.structuredContent.graph_snapshot, zoomedState, '编辑保留原截图及其状态');
+  await page.evaluate(() => (window as any).sendContext({ 'openai/modelContext': null }));
+  await frame.waitForTimeout(50);
   await frame.locator('#app-reset').click();
   await frame.waitForFunction(() => document.querySelector('.eq-line')?.textContent?.includes('a = 2'));
   assert.ok(
@@ -264,6 +332,10 @@ try {
       (m: any) => m.method === 'ui/update-model-context' && m.params.structuredContent.equations[0].includes('a = 2'),
     ),
   );
+  const afterRemoval = await page.evaluate(
+    () => (window as any).messages.filter((m: any) => m.method === 'ui/update-model-context').at(-1).params,
+  );
+  assert.equal(afterRemoval.content, undefined, '宿主移除附件后，编辑不会重新附上旧图');
   assert.ok(await frame.locator('#app-open').isHidden(), 'The share link is not shown in chat');
   await frame.locator('#app-expand').click();
   await frame.waitForFunction(() => document.getElementById('app-expand')?.getAttribute('aria-label') === 'Collapse');
@@ -334,6 +406,15 @@ try {
   const sphere = await rpc('tools/call', { name: 'show_graph', arguments: { equations: ['x^2+y^2+z^2=9'] } });
   await page.evaluate(value => (window as any).sendResult(value), sphere);
   await frame.waitForFunction(() => document.querySelectorAll('.eq-line').length === 1);
+  await attachGraph.click();
+  await frame.getByText('已附上当前图，可以在对话中继续提问。').waitFor();
+  const sphereState = await page.evaluate(
+    () =>
+      (window as any).messages.filter((m: any) => m.method === 'ui/update-model-context').at(-1).params
+        .structuredContent.graph_snapshot,
+  );
+  assert.equal(sphereState.panels[0].mode, '3d');
+  assert.equal(sphereState.panels[0].camera.target.length, 3);
   assert.ok(await frame.locator('#app-reset').isHidden(), 'Reset stays hidden when the graph matches the original');
   // Worker-backed coordinate curve: proves blob worker creation works from
   // the foreign sandbox origin, not only ordinary 2D/3D shader rendering.

@@ -44,11 +44,21 @@ function blit(
   return ctx;
 }
 
-function snapshotCanvas(host: CaptureHost): HTMLCanvasElement {
+export function snapshotCanvas(
+  host: Pick<CaptureHost, 'render' | 'gl' | 'overlay'>,
+  maxEdge = Infinity,
+): HTMLCanvasElement {
   host.render();
   const out = document.createElement('canvas');
-  blit(out, host.gl, host.overlay, host.gl.width, host.gl.height);
+  const { w, h } = captureSize(host.gl.width, host.gl.height, maxEdge);
+  blit(out, host.gl, host.overlay, w, h);
   return out;
+}
+
+export function canvasPng(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('无法生成 PNG'))), 'image/png');
+  });
 }
 
 export function attachCapture(host: CaptureHost): {
@@ -138,10 +148,7 @@ export function attachCapture(host: CaptureHost): {
   }
 
   async function snapshot(copy: boolean): Promise<void> {
-    const canvas = snapshotCanvas(host);
-    const blobPromise = new Promise<Blob>((resolve, reject) => {
-      canvas.toBlob(b => (b ? resolve(b) : reject(new Error('empty png'))), 'image/png');
-    });
+    const blobPromise = canvasPng(snapshotCanvas(host));
     if (copy && navigator.clipboard && typeof ClipboardItem === 'function') {
       try {
         await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobPromise })]);

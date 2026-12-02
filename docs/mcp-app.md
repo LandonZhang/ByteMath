@@ -1,7 +1,7 @@
 # Equation.io in MCP Apps hosts
 
 `show_graph` returns validated equations and share links with an MCP Apps UI
-resource (`ui://equation/graph-v3.html`). The UI reuses the website's editor and
+resource (`ui://equation/graph-v4.html`). The UI reuses the website's editor and
 WebGL renderer. `encode_graph_url` and `decode_graph_url` remain data-only tools.
 No API key, account, or OpenAI API calls are needed by the server.
 
@@ -11,6 +11,18 @@ to equations and sliders are sent through `ui/update-model-context`, throttled
 by the editor's existing URL-save interval. This does not send a chat message
 or trigger a model response. ChatGPT's optional widget state stores edited rows
 for the matching original result. Graphs still have shareable URLs.
+
+### 将当前图附到对话
+
+当图表已加载时，点「附上当前图」。如果宿主声明支持图片上下文，ByteMath 会将刚绘制的画布合成为 PNG（便携式网络图形），同时保留坐标轴和标签。最长边为 1280 像素。上传的图像上下文包含截图时的表达式、滑块值、二维范围或三维相机和动画时间。随后在对话中提问，宿主可把图像和这些数据交给模型。
+
+后续编辑仍会同步当前表达式。已选择的附件保留截图当时的状态。再次点击可附上新图，从宿主移除附件后，后续编辑不会重新附上旧图。
+
+### Agent 在出图前试画
+
+本地开发服务提供 `render_graph_preview`。传入与 `show_graph` 相同的完整表达式列表，滑块和视角通过 `a = 2`、`view(...)` 或 `camera(...)` 行设置。后台 Chromium 运行同一个图表界面，返回 PNG 图片内容块及 `graph_snapshot`。发现无效表达式时先返回逐行错误。Agent 可看图、调整输入和重试，选定后只用一次 `show_graph` 打开交互图。
+
+运行 `PORT=5173 pnpm web` 即可启用本地预览。开发服务使用 Playwright 安装的 Chromium 或本机 Google Chrome。预览不需要远端浏览器服务。生产构建目前不注册此工具。
 
 Embedded graphs start with the equation editor collapsed. Host theme, color and
 font variables style the controls, and host safe-area insets keep controls clear

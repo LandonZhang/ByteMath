@@ -1063,13 +1063,12 @@ function cellsOf(g: CellGrid, runs: Cells2D['runs'], shades = cellShades(g)): Ce
   return { shades, width: g.width, rows: g.rows, x0: g.x0, y0: g.y0, runs, color: [0, 0, 0] };
 }
 
-export function render() {
+export function render(time = graphTime()) {
   lastRenderAt = performance.now();
   if (!syncCanvasSize()) return;
   applyViewportRows();
   syncLinks(null);
   const dpr = window.devicePixelRatio || 1;
-  const time = graphTime();
   const active = equations.filter(e => e.cls && !e.error).flatMap(renderMembers);
   advanceSpin();
 

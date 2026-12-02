@@ -60,7 +60,7 @@ import { isViewportText, prepareDocument, analyzePrepared } from '../lib/analysi
 import { runtimeSliderNames } from '../lib/runtime-sliders.ts';
 import { initHighlight } from './highlight.ts';
 import { initSyntaxHelp } from './syntax-help.ts';
-import { attachCapture } from './capture.ts';
+import { attachCapture, canvasPng, snapshotCanvas } from './capture.ts';
 import { nextFeatured } from '../lib/featured.ts';
 import { declaredNames } from '../lib/regression.ts';
 import {
@@ -3099,6 +3099,40 @@ if (!embedded) {
 export function graphEditor(): GraphEditor {
   return {
     getRows: () => equations.map(e => e.text),
+    captureSnapshot() {
+      flushViewportWriteback();
+      const time = graphTime();
+      const frame = snapshotCanvas({ gl: canvas, overlay, render: () => render(time) }, 1280);
+      // 在异步编码前复制状态，公式、视角和时间都取自刚绘制的这一帧。
+      const state = {
+        equations: equations.map(eq => eq.text),
+        parameters: Object.fromEntries(
+          [...app.runtimeSliders]
+            .map(name => [name, app.constEnv[name]] as const)
+            .filter(([, value]) => Number.isFinite(value)),
+        ),
+        time_seconds: time,
+        width: frame.width,
+        height: frame.height,
+        panels: panels.map(panel => {
+          const rect = { ...panel.layout.rect };
+          if (panel.mode === '3d') {
+            const camera: Camera3D = { ...panel.camera, target: [...panel.camera.target] };
+            return { mode: panel.mode, rect, camera };
+          }
+          const { cx, cy, upp, ratio = 1 } = panel.view;
+          const halfWidth = (rect.w * upp) / 2;
+          const halfHeight = (rect.h * upp) / (2 * ratio);
+          return {
+            mode: panel.mode,
+            rect,
+            x_range: [cx - halfWidth, cx + halfWidth],
+            y_range: [cy - halfHeight, cy + halfHeight],
+          };
+        }),
+      };
+      return { state, png: canvasPng(frame) };
+    },
     setRows: rows => {
       // A new tool result replaces the document, including its undo history.
       // Pending gestures belong to the old document, not the incoming rows.

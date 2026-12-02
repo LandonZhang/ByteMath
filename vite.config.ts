@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { join, sep } from 'node:path';
 import { cloudflare } from '@cloudflare/vite-plugin';
 import { build, defineConfig, type Plugin } from 'vite';
+import { startGraphPreview } from './scripts/graph-preview.ts';
 import { CATALOG_FILES } from './worker/catalog.ts';
 
 /**
@@ -52,13 +53,22 @@ function mcpAppLoader(): Plugin {
 }
 
 /** 开发服务器按需生成内嵌页面，让宿主通过 MCP 一次取回脚本和样式。 */
-function inlineMcpAppInDev(): Plugin {
+function inlineMcpAppInDev() {
+  const root = fileURLToPath(new URL('./web', import.meta.url));
   let page: Promise<string> | undefined;
-  return {
+  const loadPage = () => {
+    if (page) return page;
+    const pending = buildInlineMcpApp(root).catch(error => {
+      if (page === pending) page = undefined;
+      throw error;
+    });
+    page = pending;
+    return pending;
+  };
+  const plugin: Plugin = {
     name: 'inline-mcp-app-in-dev',
     apply: 'serve',
     configureServer(server) {
-      const root = server.config.root;
       const lib = join(root, '../lib');
       server.watcher.add(lib);
       server.watcher.on('all', (_, file) => {
@@ -69,21 +79,16 @@ function inlineMcpAppInDev(): Plugin {
     },
     transformIndexHtml: {
       order: 'post',
-      async handler(html, { path, filename, server }) {
+      handler(html, { path, filename, server }) {
         if (!server) return html;
-        const expected = join(server.config.root, 'mcp-app/index.html');
+        const expected = join(root, 'mcp-app/index.html');
         // Cloudflare 的 ASSETS 传入绝对路径，Vite 的网页入口传入浏览器路径。
         if (path !== expected && filename !== expected) return html;
-        const pending = (page ??= buildInlineMcpApp(server.config.root));
-        try {
-          return await pending;
-        } catch (error) {
-          if (page === pending) page = undefined;
-          throw error;
-        }
+        return loadPage();
       },
     },
   };
+  return { plugin, loadPage };
 }
 
 async function buildInlineMcpApp(root: string): Promise<string> {
@@ -153,7 +158,7 @@ function aiCatalog(): Plugin {
   };
 }
 
-export default defineConfig({
+const baseConfig = defineConfig({
   root: 'web',
   html: {
     additionalAssetSources: {
@@ -190,12 +195,36 @@ export default defineConfig({
       },
     },
   },
-  plugins: [
-    mcpAppLoader(),
-    inlineMcpAppInDev(),
-    aiCatalog(),
-    cloudflare({
-      configPath: '../wrangler.jsonc',
-    }),
-  ],
+});
+
+export default defineConfig(async ({ command, isPreview }) => {
+  const inline = inlineMcpAppInDev();
+  const preview = command === 'serve' && !isPreview ? await startGraphPreview(inline.loadPage) : undefined;
+  const stopPreview: Plugin | undefined = preview && {
+    name: 'close-graph-preview',
+    configureServer(server) {
+      server.httpServer?.once('close', preview.close);
+    },
+  };
+  return {
+    ...baseConfig,
+    plugins: [
+      mcpAppLoader(),
+      inline.plugin,
+      aiCatalog(),
+      stopPreview,
+      cloudflare({
+        configPath: '../wrangler.jsonc',
+        config: config => {
+          if (preview) {
+            config.vars = {
+              ...config.vars,
+              GRAPH_PREVIEW_ENDPOINT: preview.endpoint,
+              GRAPH_PREVIEW_TOKEN: preview.token,
+            };
+          }
+        },
+      }),
+    ],
+  };
 });

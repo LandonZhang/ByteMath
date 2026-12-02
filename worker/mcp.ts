@@ -22,7 +22,7 @@ import { splitStatements } from '../lib/statements.ts';
 import { publicKind } from '../lib/plot.ts';
 import { analyze } from './graph.ts';
 import { type CallStats, type Tool, TOOL_NAMES, ToolError, recordToolCall } from './mcp-usage.ts';
-import { GRAPH_UI_URI, LEGACY_GRAPH_UI_URI, graphResource, graphResourceContents } from './mcp-app.ts';
+import { GRAPH_UI_URI, LEGACY_GRAPH_UI_URIS, graphResource, graphResourceContents } from './mcp-app.ts';
 import type { JsonSchema, ObjectSchema } from '../lib/json-schema.ts';
 
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -192,6 +192,35 @@ const SHOW_GRAPH_TOOL: McpTool = {
   _meta: { ui: { resourceUri: GRAPH_UI_URI } },
 };
 
+const PREVIEW_TOOL: McpTool = {
+  name: 'render_graph_preview',
+  title: 'Render a graph preview',
+  annotations: {
+    title: 'Render a graph preview',
+    readOnlyHint: true,
+    openWorldHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+  },
+  description:
+    'Render a draft graph to a PNG for visual inspection without opening an interactive widget. Send the same complete equations array as show_graph, including slider definitions and optional view(...) or camera(...) rows. Inspect the PNG and the actual view in graph_snapshot, revise the equations as needed, and call show_graph once with the chosen equations. Invalid rows are reported before rendering.',
+  inputSchema: ENCODE_TOOL.inputSchema,
+  outputSchema: {
+    type: 'object',
+    properties: {
+      ...showGraphOutputProperties,
+      rendered: { type: 'boolean' },
+      graph_snapshot: {
+        type: 'object',
+        description:
+          'State captured with the PNG, including equations, parameter values, image size, and view or camera.',
+      },
+    },
+    required: ['valid', 'url', 'share_url', 'rows', 'rendered'],
+    additionalProperties: false,
+  },
+};
+
 /**
  * The syntax manual as an MCP resource. Its uri is the real /llms.txt URL on
  * this origin, so even a client with no resource support can plainly fetch
@@ -207,7 +236,7 @@ const syntaxResource = (origin: string) => ({
   mimeType: 'text/markdown',
 });
 
-async function encodeGraphUrl(origin: string, args: Record<string, unknown>) {
+async function encodeGraphUrl(origin: string, args: Record<string, unknown>, toolName = 'encode_graph_url') {
   const equations = args.equations;
   if (!Array.isArray(equations) || !equations.every(e => typeof e === 'string')) {
     // Name what arrived, so a caller that guessed wrong fixes it in one retry
@@ -217,7 +246,7 @@ async function encodeGraphUrl(origin: string, args: Record<string, unknown>) {
     const hint = got.length ? ` Received ${got.map(k => `"${k}"`).join(', ')} instead.` : '';
     throw new ToolError(
       'arguments',
-      `encode_graph_url takes "equations": a flat array of strings, one per equation, e.g. ` +
+      `${toolName} takes "equations": a flat array of strings, one per equation, e.g. ` +
         `{"equations": ["y = x^2", "y = sin(x)"]}.${hint}`,
     );
   }
@@ -333,6 +362,7 @@ interface RpcContext {
   /** Reads the /llms.txt asset backing the "syntax" resource. */
   syntaxText: () => Promise<string>;
   graphHtml: () => Promise<string>;
+  previewGraph?: (equations: string[]) => Promise<{ data: string; state: Record<string, unknown> }>;
   recordCall: (tool: Tool, stats: CallStats) => void;
 }
 
@@ -354,7 +384,11 @@ async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<object | nul
         capabilities: { tools: {}, resources: {} },
         serverInfo: { name: 'equation', title: 'Equation.io', version: '1.0.1' },
         instructions:
-          'Graphing calculator whose entire state lives in the URL. show_graph displays an interactive graph in the conversation. encode_graph_url validates equations and creates a share link without displaying a widget. decode_graph_url decodes a link the user shares so you can edit their graph. Before writing non-trivial equations, read the "syntax" resource: the full language reference, also served at ' +
+          'Graphing calculator whose entire state lives in the URL. ' +
+          (ctx.previewGraph
+            ? 'Use render_graph_preview to inspect and revise draft images before calling show_graph with the final equations. '
+            : '') +
+          'show_graph displays an interactive graph in the conversation. encode_graph_url validates equations and creates a share link without displaying a widget. decode_graph_url decodes a link the user shares so you can edit their graph. Before writing non-trivial equations, read the "syntax" resource: the full language reference, also served at ' +
           origin +
           '/llms.txt',
       });
@@ -362,14 +396,14 @@ async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<object | nul
     case 'ping':
       return result({});
     case 'tools/list':
-      return result({ tools: [...TOOLS, SHOW_GRAPH_TOOL] });
+      return result({ tools: [...TOOLS, SHOW_GRAPH_TOOL, ...(ctx.previewGraph ? [PREVIEW_TOOL] : [])] });
     case 'resources/list':
       return result({ resources: [syntaxResource(origin), graphResource] });
     case 'resources/templates/list':
       return result({ resourceTemplates: [] });
     case 'resources/read': {
       const uri = (params as { uri?: string }).uri;
-      if (uri === GRAPH_UI_URI || uri === LEGACY_GRAPH_UI_URI) {
+      if (uri && (uri === GRAPH_UI_URI || LEGACY_GRAPH_UI_URIS.includes(uri))) {
         try {
           return result({ contents: [graphResourceContents(await ctx.graphHtml(), origin, uri)] });
         } catch (e) {
@@ -395,6 +429,23 @@ async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<object | nul
             ? 'decode_graph_url'
             : TOOL_NAMES.find(t => t === name);
       try {
+        if (name === PREVIEW_TOOL.name && ctx.previewGraph) {
+          const { value } = await encodeGraphUrl(origin, args, PREVIEW_TOOL.name);
+          if (!value.rows.length) throw new ToolError('no-equations', 'Graph preview needs at least one equation row.');
+          if (!value.valid) {
+            const structuredContent = { ...value, rendered: false };
+            return result({ content: [{ type: 'text', text: JSON.stringify(structuredContent) }], structuredContent });
+          }
+          const { data, state } = await ctx.previewGraph(value.rows.map(row => row.text));
+          const structuredContent = { ...value, rendered: true, graph_snapshot: state };
+          return result({
+            content: [
+              { type: 'image', mimeType: 'image/png', data },
+              { type: 'text', text: JSON.stringify(structuredContent) },
+            ],
+            structuredContent,
+          });
+        }
         let value: object;
         const content: object[] = [];
         if (tool === 'encode_graph_url' || tool === 'show_graph') {
@@ -444,7 +495,11 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, Mcp-Session-Id, Mcp-Protocol-Version',
 };
 
-export async function handleMcp(request: Request, url: URL, env: Env): Promise<Response> {
+export async function handleMcp(
+  request: Request,
+  url: URL,
+  env: Env & { GRAPH_PREVIEW_ENDPOINT?: string; GRAPH_PREVIEW_TOKEN?: string },
+): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
       status: 204,
@@ -494,6 +549,19 @@ export async function handleMcp(request: Request, url: URL, env: Env): Promise<R
       return res.text();
     },
   };
+  const { GRAPH_PREVIEW_ENDPOINT: endpoint, GRAPH_PREVIEW_TOKEN: token } = env;
+  if (endpoint && token) {
+    ctx.previewGraph = async equations => {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(equations),
+        signal: AbortSignal.timeout(25_000),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    };
+  }
   const responses = (
     await Promise.all((Array.isArray(body) ? body : [body]).map(r => handleRpc(r as RpcRequest, ctx)))
   ).filter((r): r is object => r !== null);
