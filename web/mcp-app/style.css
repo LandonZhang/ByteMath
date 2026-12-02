@@ -37,6 +37,10 @@ html[data-mcp-app] {
 #app-status:empty {
   display: none;
 }
+#app-fallback {
+  pointer-events: auto;
+  color: var(--text);
+}
 #app-toolbar button {
   height: 28px;
   padding: 0 10px;

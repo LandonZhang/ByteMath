@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
+import { join, sep } from 'node:path';
 import { cloudflare } from '@cloudflare/vite-plugin';
-import { defineConfig, type Plugin } from 'vite';
+import { build, defineConfig, type Plugin } from 'vite';
 import { CATALOG_FILES } from './worker/catalog.ts';
 
 /**
@@ -31,7 +32,8 @@ function mcpAppLoader(): Plugin {
           .replace(/\n\s*<link rel="stylesheet" crossorigin href="\/(assets\/[^"]+\.css)">/g, (_, href) => {
             styles.push(href);
             return '';
-          });
+          })
+          .replace(/\n\s*<link rel="modulepreload" crossorigin href="\/assets\/[^"]+\.js">/g, '');
         if (!scripts.length || html.includes('/assets/')) this.error('mcp-app/index.html: unexpected asset tags');
         // Relative to /mcp-app/, so they resolve against our origin from
         // inside the host's frame.
@@ -47,6 +49,82 @@ function mcpAppLoader(): Plugin {
       },
     },
   };
+}
+
+/** 开发服务器按需生成内嵌页面，让宿主通过 MCP 一次取回脚本和样式。 */
+function inlineMcpAppInDev(): Plugin {
+  let page: Promise<string> | undefined;
+  return {
+    name: 'inline-mcp-app-in-dev',
+    apply: 'serve',
+    configureServer(server) {
+      const root = server.config.root;
+      const lib = join(root, '../lib');
+      server.watcher.add(lib);
+      server.watcher.on('all', (_, file) => {
+        // 忽略开发运行时写入的状态文件，只在源码或入口改变后重新生成。
+        if (/\.(?:ts|js|css|html)$/.test(file) && (file.startsWith(root + sep) || file.startsWith(lib + sep)))
+          page = undefined;
+      });
+    },
+    transformIndexHtml: {
+      order: 'post',
+      async handler(html, { path, filename, server }) {
+        if (!server) return html;
+        const expected = join(server.config.root, 'mcp-app/index.html');
+        // Cloudflare 的 ASSETS 传入绝对路径，Vite 的网页入口传入浏览器路径。
+        if (path !== expected && filename !== expected) return html;
+        const pending = (page ??= buildInlineMcpApp(server.config.root));
+        try {
+          return await pending;
+        } catch (error) {
+          if (page === pending) page = undefined;
+          throw error;
+        }
+      },
+    },
+  };
+}
+
+async function buildInlineMcpApp(root: string): Promise<string> {
+  const result = await build({
+    configFile: false,
+    root,
+    mode: 'development',
+    publicDir: false,
+    logLevel: 'error',
+    define: { 'import.meta.env.INLINE_MCP_APP': 'true' },
+    build: {
+      write: false,
+      modulePreload: false,
+      assetsInlineLimit: () => true,
+      rolldownOptions: {
+        input: join(root, 'mcp-app/index.html'),
+        output: { codeSplitting: false },
+      },
+    },
+  });
+  if (!('output' in result)) throw new Error('未生成内嵌图表资源');
+  const index = result.output.find(item => item.type === 'asset' && item.fileName === 'mcp-app/index.html');
+  if (!index || index.type !== 'asset') throw new Error('缺少内嵌图表 HTML');
+  function asset(path: string) {
+    const entry = result.output.find(item => item.fileName === path);
+    if (!entry) throw new Error(`缺少内嵌图表资源 ${path}`);
+    if (entry.type === 'asset') return String(entry.source);
+    if ([...entry.imports, ...entry.dynamicImports].some(dependency => dependency !== entry.fileName))
+      throw new Error(`内嵌图表仍有外部模块 ${path}`);
+    return entry.code;
+  }
+  return String(index.source)
+    .replace('data-mcp-app', 'data-mcp-app data-mcp-inline')
+    .replace(
+      /<script type="module" crossorigin src="\/([^"]+)"><\/script>/g,
+      (_, path) => `<script type="module">${asset(path).replace(/<\/script/gi, '<\\/script')}</script>`,
+    )
+    .replace(
+      /<link rel="stylesheet" crossorigin href="\/([^"]+)">/g,
+      (_, path) => `<style>${asset(path).replace(/<\/style/gi, '<\\/style')}</style>`,
+    );
 }
 
 /**
@@ -114,6 +192,7 @@ export default defineConfig({
   },
   plugins: [
     mcpAppLoader(),
+    inlineMcpAppInDev(),
     aiCatalog(),
     cloudflare({
       configPath: '../wrangler.jsonc',

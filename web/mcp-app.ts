@@ -7,7 +7,7 @@ import {
 import { encodePayload } from '../lib/link.ts';
 import { setHostTheme } from './theme.ts';
 
-interface GraphEditor {
+export interface GraphEditor {
   getRows(): string[];
   setRows(rows: string[]): void;
   onChange(callback: (rows: string[]) => void): void;
@@ -41,13 +41,17 @@ function mergeDefined<T extends object>(previous: T | undefined, update: T | und
   ) as T;
 }
 
-export async function connectGraphApp(editor: GraphEditor) {
+export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
+  let editor: GraphEditor;
+  let pendingEditorEvents: Array<() => void> | undefined = [];
+  let editorFailed = false;
   const app = new App(
     { name: 'equation.io', version: '1.0.0' },
     { availableDisplayModes: ['inline', 'fullscreen'] },
     { autoResize: false },
   );
   const status = document.getElementById('app-status')!;
+  const fallback = document.getElementById('app-fallback') as HTMLAnchorElement | null;
   const open = document.getElementById('app-open') as HTMLAnchorElement;
   const expand = document.getElementById('app-expand') as HTMLButtonElement;
   const reset = document.getElementById('app-reset') as HTMLButtonElement;
@@ -61,6 +65,7 @@ export async function connectGraphApp(editor: GraphEditor) {
   labelExpand('Expand');
   const configuredOrigin = document.querySelector<HTMLMetaElement>('meta[name="equation-origin"]')!.content;
   const origin = configuredOrigin === '__EQUATION_ORIGIN__' ? location.origin : new URL(configuredOrigin).origin;
+  if (fallback) fallback.href = origin;
   // Optional ChatGPT persistence; all communication uses the standard bridge.
   const openai = (
     window as Window & {
@@ -84,20 +89,19 @@ export async function connectGraphApp(editor: GraphEditor) {
   let teardown: Promise<{}> | undefined;
   const events = new AbortController();
   let intersecting = true;
-  const visibility = () => editor.setVisible(intersecting && !document.hidden);
+  const visibility = () => editor?.setVisible(intersecting && !document.hidden);
   const observer = new IntersectionObserver(entries => {
     intersecting = entries.some(entry => entry.isIntersecting);
     visibility();
   });
-  observer.observe(document.getElementById('gl')!);
   document.addEventListener('visibilitychange', visibility, { signal: events.signal });
-  visibility();
   const fonts = document.createElement('style');
   fonts.id = 'equation-host-fonts';
   document.head.append(fonts);
 
   function link(rows: string[]) {
     open.href = `${origin}/g/${encodePayload(rows)}`;
+    if (fallback) fallback.href = open.href;
   }
 
   function originalRows(): string[] | undefined {
@@ -207,101 +211,107 @@ export async function connectGraphApp(editor: GraphEditor) {
     if (JSON.stringify(editor.getRows()) !== JSON.stringify(rows)) editor.setRows(rows);
     link(rows);
   }
-  app.ontoolinputpartial = params => {
+  function withEditor(consume: () => void, args?: unknown) {
     if (closing) return;
-    const rows = inputRows(params.arguments);
-    if (!rows?.length) return;
-    hasResult = false; // Streamed previews must not be persisted as confirmed results.
-    inputSource = undefined;
-    pendingPreview = rows;
-    syncReset();
-    status.textContent = 'Drawing graph…';
-    // Coalesce token bursts. The editor already tolerates unfinished equations.
-    if (previewTimer !== undefined) return;
-    previewTimer = setTimeout(() => {
-      const latest = pendingPreview!;
-      cancelPreview();
-      const key = JSON.stringify(latest);
-      if (key !== previewSource) showRows(latest);
-      previewSource = key;
-    }, 32);
-  };
-  app.ontoolinput = params => {
-    if (closing) return;
-    cancelPreview();
-    const rows = inputRows(params.arguments);
-    if (!rows) return;
-    const key = JSON.stringify(rows);
-    // Hosts can replay complete input after its result. Keep confirmation,
-    // validation feedback, and any user edits for that same graph.
-    if (hasResult && key === source) return;
-    hasResult = false;
-    syncReset();
-    if (key !== inputSource) {
-      const wanted = restored?.source === key && strings(restored.equations) ? restored.equations : rows;
-      showRows(wanted);
-    }
-    inputSource = key;
-    previewSource = undefined;
-    // Rendering is ready now. Result delivery is host-controlled and may
-    // never happen, so it must not leave a permanent progress indicator.
-    status.textContent = '';
-  };
-  app.ontoolresult = result => {
-    if (closing) return;
-    cancelPreview();
-    previewSource = undefined;
-    hasResult = false;
-    if (result.isError) {
-      // The rendered rows were only a preview of the failed input; leaving
-      // them live would invite edits that never publish (hasResult stays false).
-      showRows([]);
+    if (editorFailed || pendingEditorEvents) {
+      pendingEditorEvents?.push(consume);
+      if (strings(args)) link(args);
+    } else consume();
+  }
+  app.ontoolinputpartial = params =>
+    withEditor(() => {
+      if (closing) return;
+      const rows = inputRows(params.arguments);
+      if (!rows?.length) return;
+      hasResult = false; // Streamed previews must not be persisted as confirmed results.
       inputSource = undefined;
+      pendingPreview = rows;
       syncReset();
-      status.textContent = 'Could not load this graph. Ask to try again.';
-      return;
-    }
+      status.textContent = 'Drawing graph…';
+      // Coalesce token bursts. The editor already tolerates unfinished equations.
+      if (previewTimer !== undefined) return;
+      previewTimer = setTimeout(() => {
+        const latest = pendingPreview!;
+        cancelPreview();
+        const key = JSON.stringify(latest);
+        if (key !== previewSource) showRows(latest);
+        previewSource = key;
+      }, 32);
+    });
+  app.ontoolinput = params =>
+    withEditor(() => {
+      if (closing) return;
+      cancelPreview();
+      const rows = inputRows(params.arguments);
+      if (!rows) return;
+      const key = JSON.stringify(rows);
+      // Hosts can replay complete input after its result. Keep confirmation,
+      // validation feedback, and any user edits for that same graph.
+      if (hasResult && key === source) return;
+      hasResult = false;
+      syncReset();
+      if (key !== inputSource) {
+        const wanted = restored?.source === key && strings(restored.equations) ? restored.equations : rows;
+        showRows(wanted);
+      }
+      inputSource = key;
+      previewSource = undefined;
+      // Rendering is ready now. Result delivery is host-controlled and may
+      // never happen, so it must not leave a permanent progress indicator.
+      status.textContent = '';
+    }, params.arguments?.equations);
+  app.ontoolresult = result => {
     const data = result.structuredContent as Record<string, unknown> | undefined;
     const rows = Array.isArray(data?.rows)
       ? data.rows.map((row: unknown) => (row && typeof row === 'object' && 'text' in row ? row.text : null))
       : null;
-    if (!strings(rows)) {
+    withEditor(() => {
+      if (closing) return;
+      cancelPreview();
+      previewSource = undefined;
+      hasResult = false;
+      if (result.isError) {
+        // The rendered rows were only a preview of the failed input; leaving
+        // them live would invite edits that never publish (hasResult stays false).
+        showRows([]);
+        inputSource = undefined;
+        syncReset();
+        status.textContent = 'Could not load this graph. Ask to try again.';
+        return;
+      }
+      if (!strings(rows)) {
+        inputSource = undefined;
+        syncReset();
+        status.textContent = 'No graph equations received.';
+        return;
+      }
+      source = JSON.stringify(rows);
+      // Matching results confirm the already-rendered graph without resetting
+      // animation, undo history, or slider edits made while validation ran.
+      const wanted =
+        inputSource === source
+          ? editor.getRows()
+          : restored?.source === source && strings(restored.equations)
+            ? restored.equations
+            : rows;
+      showRows(wanted);
       inputSource = undefined;
+      hasResult = true;
       syncReset();
-      status.textContent = 'No graph equations received.';
-      return;
-    }
-    source = JSON.stringify(rows);
-    // Matching results confirm the already-rendered graph without resetting
-    // animation, undo history, or slider edits made while validation ran.
-    const wanted =
-      inputSource === source
-        ? editor.getRows()
-        : restored?.source === source && strings(restored.equations)
-          ? restored.equations
-          : rows;
-    showRows(wanted);
-    inputSource = undefined;
-    hasResult = true;
-    syncReset();
-    link(wanted);
-    status.textContent = data?.valid === false ? 'Check the highlighted equations' : '';
-    if (JSON.stringify(wanted) !== source) void publish(wanted);
+      link(wanted);
+      status.textContent = data?.valid === false ? 'Check the highlighted equations' : '';
+      if (JSON.stringify(wanted) !== source) void publish(wanted);
+    }, rows);
   };
-  app.ontoolcancelled = () => {
-    if (closing) return;
-    cancelPreview();
-    hasResult = false;
-    inputSource = previewSource = undefined;
-    syncReset();
-    status.textContent = 'Graph request cancelled.';
-  };
-  editor.onEdit(() => {
-    if (!closing) syncReset();
-  });
-  editor.onChange(rows => {
-    if (!closing) void publish(rows);
-  });
+  app.ontoolcancelled = () =>
+    withEditor(() => {
+      if (closing) return;
+      cancelPreview();
+      hasResult = false;
+      inputSource = previewSource = undefined;
+      syncReset();
+      status.textContent = 'Graph request cancelled.';
+    });
 
   reset.addEventListener('click', resetGraph, { signal: events.signal });
   async function requestMode(mode: 'inline' | 'fullscreen') {
@@ -340,6 +350,11 @@ export async function connectGraphApp(editor: GraphEditor) {
       cancelPreview();
       events.abort();
       observer.disconnect();
+      pendingEditorEvents = undefined;
+      if (!editor) {
+        connected = false;
+        return {};
+      }
       editor.onChange(() => {});
       try {
         editor.flush();
@@ -353,6 +368,33 @@ export async function connectGraphApp(editor: GraphEditor) {
       return {};
     })());
   await app.connect();
+  if (closing) return;
   connected = true;
   hostContext(app.getHostContext() ?? {});
+  try {
+    editor = await loadEditor();
+    if (closing) {
+      editor.dispose();
+      return;
+    }
+    editor.onEdit(() => {
+      if (!closing) syncReset();
+    });
+    editor.onChange(rows => {
+      if (!closing) void publish(rows);
+    });
+    if (context.theme) setHostTheme(context.theme);
+    observer.observe(document.getElementById('gl')!);
+    visibility();
+    const events = pendingEditorEvents!;
+    pendingEditorEvents = undefined;
+    for (const consume of events) consume();
+  } catch (error) {
+    if (closing) return;
+    console.error('图表编辑器启动失败', error);
+    editorFailed = true;
+    pendingEditorEvents = undefined;
+    status.textContent = '图表编辑器加载失败。';
+    if (fallback) fallback.hidden = false;
+  }
 }

@@ -1,4 +1,4 @@
-/** Production sandbox smoke test, run by scripts/prod-test.ts (wrangler on 5198). */
+/** 内嵌页面冒烟测试，支持线上构建和本地开发服务器。 */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 
@@ -17,7 +17,16 @@ const tools = await rpc('tools/list');
 const tool = tools.tools.find((t: any) => t.name === 'show_graph');
 const resource = (await rpc('resources/read', { uri: tool._meta.ui.resourceUri })).contents[0];
 const result = await rpc('tools/call', { name: 'show_graph', arguments: { equations: ['a = 2', 'y = a sin(x)'] } });
-const browser = await chromium.launch({ args: ['--enable-unsafe-swiftshader'] });
+const inline = process.env.MCP_TEST_INLINE === '1';
+if (inline) {
+  assert.match(resource.text, /data-mcp-app data-mcp-inline/);
+  assert.doesNotMatch(resource.text, /<script\b[^>]*\bsrc=|<link\b[^>]*\brel="stylesheet"/i);
+  assert.deepEqual(resource._meta.ui.csp, { resourceDomains: ['blob:'], connectDomains: [] });
+}
+const browser = await chromium.launch({
+  channel: process.env.PLAYWRIGHT_CHROMIUM_CHANNEL,
+  args: ['--enable-unsafe-swiftshader'],
+});
 try {
   const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
   await page.addInitScript(() => {
@@ -61,7 +70,9 @@ try {
   // Use a public-looking origin so Chromium's local-network permission does
   // not mask the CORS/CSP behavior we are testing. Preserve server headers.
   const assetOrigin = 'https://equation-assets.test';
+  const assetRequests: string[] = [];
   await page.route(`${assetOrigin}/**`, async route => {
+    assetRequests.push(route.request().url());
     const response = await page.request.get(route.request().url().replace(assetOrigin, origin));
     await route.fulfill({ response });
   });
@@ -103,7 +114,8 @@ try {
         state.messages.push(message);
         if (!message.method) return; // A response to a host request, e.g. teardown.
         let response = {};
-        if (message.method === 'ui/initialize')
+        if (message.method === 'ui/initialize') {
+          state.framesAtInitialize = (frame.contentWindow as any).renderFrames;
           response = {
             protocolVersion: message.params.protocolVersion,
             hostInfo: { name: 'test-host', version: '1' },
@@ -125,6 +137,7 @@ try {
               },
             },
           };
+        }
         if (message.method === 'ui/notifications/initialized')
           state.sendInput({ equations: ['a = 2', 'y = a sin('] }, true);
         if (message.method === 'ui/notifications/size-changed') frame.style.height = `${message.params.height}px`;
@@ -153,6 +166,7 @@ try {
       throw error;
     });
   await frame.waitForFunction(() => document.querySelectorAll('.eq-line').length === 2);
+  assert.equal(await page.evaluate(() => (window as any).framesAtInitialize), 0, '先握手，再渲染');
   assert.ok(
     (await frame.locator('.eq-line').last().textContent())?.includes('sin('),
     'Partial arguments render before tool completion',
@@ -413,8 +427,47 @@ try {
   );
   assert.equal(await frame.locator('.eq-line').count(), 3, 'Late tool results are ignored');
   assert.deepEqual(errors, []);
+  if (inline) {
+    assert.deepEqual(assetRequests, [], '开发版从 MCP 资源直接加载界面');
+    const graph = await rpc('tools/call', { name: 'show_graph', arguments: { equations: ['y = x^2'] } });
+    await page.evaluate(
+      ({ html, graph }) => {
+        const state = window as any;
+        const frame = document.querySelector('iframe')!;
+        state.messages = [];
+        window.addEventListener(
+          'message',
+          event => {
+            if (event.source === frame.contentWindow && event.data?.method === 'ui/notifications/initialized')
+              state.sendResult(graph);
+          },
+          { once: false },
+        );
+        frame.srcdoc = html.replace(
+          '<head>',
+          `<head><script>
+        const getContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function (kind, ...options) {
+          return kind === 'webgl2' ? null : getContext.call(this, kind, ...options);
+        };
+      </script>`,
+        );
+      },
+      { html: resource.text, graph },
+    );
+    await frame.waitForFunction(() => document.querySelector('#app-status')?.textContent === '图表编辑器加载失败。');
+    assert.ok(
+      await page.evaluate(() => (window as any).messages.some((m: any) => m.method === 'ui/notifications/initialized')),
+      'WebGL 不可用时宿主仍收到就绪通知',
+    );
+    assert.equal(await frame.locator('#app-fallback').isVisible(), true);
+    await frame.waitForFunction(
+      shareUrl => document.querySelector<HTMLAnchorElement>('#app-fallback')?.href === shareUrl,
+      graph.structuredContent.share_url,
+    );
+  }
   console.log(
-    'PASS: production UI resource, cross-origin CSP, WebGL, worker tracing, early/partial tool input, cancellation, validation errors, sliders, reset, context updates, state restoration, links, fullscreen negotiation, host styles, safe areas, narrow layout, visibility pause/resume, and teardown',
+    `PASS: ${inline ? '开发版自包含资源与 WebGL 故障回退' : '生产版资源'}；握手、绘图、编辑、样式、同步和卸载`,
   );
 } finally {
   await browser.close();

@@ -3,6 +3,7 @@
  * it to the session and the scene.
  */
 import { app } from './app-state.ts';
+import type { GraphEditor } from './mcp-app.ts';
 import {
   equations,
   resetState,
@@ -1979,6 +1980,8 @@ function openExample(text: string) {
 }
 
 function buildExamplesMenu() {
+  // 内嵌界面没有示例菜单，也无需把独立网页的缩略图打包进来。
+  if (import.meta.env.INLINE_MCP_APP) return;
   const button = document.getElementById('examples');
   if (!button) return;
   // The popup and its thumbnails load on first use; hovering, or holding the
@@ -3092,71 +3095,66 @@ if (!embedded) {
     });
 }
 
-if (mcpApp) {
-  void import('./mcp-app.ts')
-    .then(({ connectGraphApp }) =>
-      connectGraphApp({
-        getRows: () => equations.map(e => e.text),
-        setRows: rows => {
-          // A new tool result replaces the document, including its undo history.
-          // Pending gestures belong to the old document, not the incoming rows.
-          resetViewport();
-          restartGraphClock();
-          if (urlTimer !== null) clearTimeout(urlTimer);
-          urlTimer = null;
-          urlPending = false;
-          undoStack.length = redoStack.length = 0;
-          equations.length = 0;
-          rows.forEach(t => addEquation(t));
-          recompileAll();
-          resetState();
-          renderAll();
-          requestRender();
-        },
-        onChange: cb => {
-          app.graphChanged = cb;
-        },
-        onEdit: cb => {
-          app.graphEdited = cb;
-        },
-        setVisible: setGraphVisible,
-        flush: flushViewportWriteback,
-        dispose: () => {
-          if (app.rendererDisposed) return;
-          app.rendererDisposed = true;
-          r3d.clearGeometry();
-          canvasSizeObserver.disconnect();
-          window.removeEventListener('resize', resize);
-          cancelRender();
-          app.graphChanged = undefined;
-          app.graphEdited = undefined;
-          if (urlTimer !== null) clearTimeout(urlTimer);
-          if (app.viewportWriteTimer !== null) clearTimeout(app.viewportWriteTimer);
-          if (noticeTimer !== null) clearTimeout(noticeTimer);
-          urlTimer = app.viewportWriteTimer = noticeTimer = null;
-          urlPending = false;
-          spGen++;
-          spQueue.clear();
-          if (spSlot !== null) {
-            if (typeof cancelIdleCallback === 'function') cancelIdleCallback(spSlot);
-            else clearTimeout(spSlot);
-            spSlot = null;
-          }
-          traceQueue.clear();
-          if (app.traceWorker) {
-            app.traceWorker.onmessage = app.traceWorker.onerror = app.traceWorker.onmessageerror = null;
-            app.traceWorker.terminate();
-            app.traceWorker = undefined;
-          }
-          // Release cached GPU programs/buffers together; this renderer will
-          // never be resumed after the host has requested teardown.
-          gl.getExtension('WEBGL_lose_context')?.loseContext();
-        },
-      }),
-    )
-    .catch(() => {
-      document.getElementById('app-status')!.textContent = 'Could not connect the graph. Try again.';
-    });
+// 宿主握手完成后，内嵌入口通过这个接口连接现有编辑器。
+export function graphEditor(): GraphEditor {
+  return {
+    getRows: () => equations.map(e => e.text),
+    setRows: rows => {
+      // A new tool result replaces the document, including its undo history.
+      // Pending gestures belong to the old document, not the incoming rows.
+      resetViewport();
+      restartGraphClock();
+      if (urlTimer !== null) clearTimeout(urlTimer);
+      urlTimer = null;
+      urlPending = false;
+      undoStack.length = redoStack.length = 0;
+      equations.length = 0;
+      rows.forEach(t => addEquation(t));
+      recompileAll();
+      resetState();
+      renderAll();
+      requestRender();
+    },
+    onChange: cb => {
+      app.graphChanged = cb;
+    },
+    onEdit: cb => {
+      app.graphEdited = cb;
+    },
+    setVisible: setGraphVisible,
+    flush: flushViewportWriteback,
+    dispose: () => {
+      if (app.rendererDisposed) return;
+      app.rendererDisposed = true;
+      r3d.clearGeometry();
+      canvasSizeObserver.disconnect();
+      window.removeEventListener('resize', resize);
+      cancelRender();
+      app.graphChanged = undefined;
+      app.graphEdited = undefined;
+      if (urlTimer !== null) clearTimeout(urlTimer);
+      if (app.viewportWriteTimer !== null) clearTimeout(app.viewportWriteTimer);
+      if (noticeTimer !== null) clearTimeout(noticeTimer);
+      urlTimer = app.viewportWriteTimer = noticeTimer = null;
+      urlPending = false;
+      spGen++;
+      spQueue.clear();
+      if (spSlot !== null) {
+        if (typeof cancelIdleCallback === 'function') cancelIdleCallback(spSlot);
+        else clearTimeout(spSlot);
+        spSlot = null;
+      }
+      traceQueue.clear();
+      if (app.traceWorker) {
+        app.traceWorker.onmessage = app.traceWorker.onerror = app.traceWorker.onmessageerror = null;
+        app.traceWorker.terminate();
+        app.traceWorker = undefined;
+      }
+      // Release cached GPU programs/buffers together; this renderer will
+      // never be resumed after the host has requested teardown.
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    },
+  };
 }
 
 // Dev-only handle for driving/inspecting the view in automated tests.

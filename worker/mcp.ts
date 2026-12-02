@@ -22,7 +22,7 @@ import { splitStatements } from '../lib/statements.ts';
 import { publicKind } from '../lib/plot.ts';
 import { analyze } from './graph.ts';
 import { type CallStats, type Tool, TOOL_NAMES, ToolError, recordToolCall } from './mcp-usage.ts';
-import { GRAPH_UI_URI, graphResource, graphResourceContents } from './mcp-app.ts';
+import { GRAPH_UI_URI, LEGACY_GRAPH_UI_URI, graphResource, graphResourceContents } from './mcp-app.ts';
 import type { JsonSchema, ObjectSchema } from '../lib/json-schema.ts';
 
 export const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
@@ -369,9 +369,9 @@ async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<object | nul
       return result({ resourceTemplates: [] });
     case 'resources/read': {
       const uri = (params as { uri?: string }).uri;
-      if (uri === GRAPH_UI_URI) {
+      if (uri === GRAPH_UI_URI || uri === LEGACY_GRAPH_UI_URI) {
         try {
-          return result({ contents: [graphResourceContents(await ctx.graphHtml(), origin)] });
+          return result({ contents: [graphResourceContents(await ctx.graphHtml(), origin, uri)] });
         } catch (e) {
           return error(-32603, e instanceof Error ? e.message : String(e));
         }

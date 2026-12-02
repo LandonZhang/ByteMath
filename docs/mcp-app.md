@@ -1,7 +1,7 @@
 # Equation.io in MCP Apps hosts
 
 `show_graph` returns validated equations and share links with an MCP Apps UI
-resource (`ui://equation/graph-v2.html`). The UI reuses the website's editor and
+resource (`ui://equation/graph-v3.html`). The UI reuses the website's editor and
 WebGL renderer. `encode_graph_url` and `decode_graph_url` remain data-only tools.
 No API key, account, or OpenAI API calls are needed by the server.
 
@@ -60,7 +60,14 @@ improvement.
 
 ## Local verification
 
+`PORT=5173 pnpm web` 启动开发服务。Codex 的 MCP 地址可填
+`http://localhost:5173/mcp`。开发服务会将内嵌图表的脚本和样式放入 MCP
+资源。修改源码后，下一次读取资源会自动重新生成页面。宿主可能缓存已经打开的卡片，测试新代码时刷新连接并重新调用 `show_graph`。
+
+内嵌图表先完成 MCP Apps 握手，再启动绘图编辑器。若浏览器的 WebGL 2（网页图形接口）不可用，卡片会显示错误及独立页面链接。
+
 ```sh
+MCP_TEST_ORIGIN=http://localhost:5173 MCP_TEST_INLINE=1 node scripts/mcp-app-test.ts
 pnpm test:prod   # builds, serves it with wrangler dev, runs scripts/mcp-app-test.ts and friends
 pnpm exec vitest run worker/mcp.test.ts
 pnpm typecheck
