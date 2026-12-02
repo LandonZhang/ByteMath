@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { analyze } from '../worker/graph.ts';
-import { assignColors, takesColor } from './palette.ts';
+import { assignColors, DARK_PALETTE, LIGHT_PALETTE, takesColor } from './palette.ts';
 
 /** Slots after coloring rows given as existing slots (-1 = new). */
 function color(slots: number[], takes = slots.map(() => true)): number[] {
@@ -84,5 +84,19 @@ describe('takesColor', () => {
   it('colors a row that is still being typed', () => {
     expect(takesColor({ text: 'y = sin(' })).toBe(true);
     expect(takesColor({ text: '   ' })).toBe(false);
+  });
+});
+
+describe('palettes', () => {
+  it('keeps light and dark palettes aligned with valid RGB channels', () => {
+    expect(LIGHT_PALETTE).toHaveLength(8);
+    expect(DARK_PALETTE).toHaveLength(LIGHT_PALETTE.length);
+    for (const palette of [LIGHT_PALETTE, DARK_PALETTE]) {
+      for (const rgb of palette) {
+        expect(rgb).toHaveLength(3);
+        for (const ch of rgb) expect(ch).toBeGreaterThanOrEqual(0);
+        for (const ch of rgb) expect(ch).toBeLessThanOrEqual(1);
+      }
+    }
   });
 });

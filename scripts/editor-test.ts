@@ -453,7 +453,7 @@ const rowSlots = async (page: Page) => {
   );
   return colors.map(c => css.indexOf(c));
 };
-const SIX = ['y = x', 'y = x^2', 'y = x^3', 'y = x^4', 'y = x^5', 'y = x^6'];
+const FULL_PALETTE = LIGHT_PALETTE.map((_, i) => (i === 0 ? 'y = x' : `y = x^${i + 1}`));
 
 await scenario('new rows take the least-used color, whatever made them', async () => {
   // Definitions draw nothing, so the curves after them start at blue.
@@ -464,7 +464,7 @@ await scenario('new rows take the least-used color, whatever made them', async (
   // Enter and Cmd+Enter at the same caret: a row between blue and red, with
   // every color in use once, is neither.
   for (const key of ['Enter', 'ControlOrMeta+Enter']) {
-    await load(page, SIX);
+    await load(page, FULL_PALETTE);
     await caretTo(page, 0, 5);
     await page.keyboard.press(key);
     await page.keyboard.type('y = -x');
