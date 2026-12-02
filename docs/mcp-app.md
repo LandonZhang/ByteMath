@@ -1,7 +1,7 @@
 # Equation.io in MCP Apps hosts
 
 `show_graph` returns validated equations and share links with an MCP Apps UI
-resource (`ui://equation/graph-v4.html`). The UI reuses the website's editor and
+resource (`ui://equation/graph-v6.html`). The UI reuses the website's editor and
 WebGL renderer. `encode_graph_url` and `decode_graph_url` remain data-only tools.
 No API key, account, or OpenAI API calls are needed by the server.
 
@@ -17,6 +17,10 @@ for the matching original result. Graphs still have shareable URLs.
 当图表已加载时，点「附上当前图」。如果宿主声明支持图片上下文，ByteMath 会将刚绘制的画布合成为 PNG（便携式网络图形），同时保留坐标轴和标签。最长边为 1280 像素。上传的图像上下文包含截图时的表达式、滑块值、二维范围或三维相机和动画时间。随后在对话中提问，宿主可把图像和这些数据交给模型。
 
 后续编辑仍会同步当前表达式。已选择的附件保留截图当时的状态。再次点击可附上新图，从宿主移除附件后，后续编辑不会重新附上旧图。
+
+### 保存当前图为 PNG
+
+点图表右下角的「保存图片」，即可把当前视角的画布、坐标轴和标签按画布原始像素尺寸导出为 `bytemath-graph.png`。ByteMath 通过 `ui/download-file` 交给宿主下载，保存位置由宿主的下载设置或保存对话框决定。若宿主不支持直接下载，卡片会提供独立网页链接。
 
 ### Agent 在出图前试画
 

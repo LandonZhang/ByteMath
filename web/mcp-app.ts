@@ -29,7 +29,7 @@ interface GraphAttachment {
 
 export interface GraphEditor {
   getRows(): string[];
-  captureSnapshot(): { state: GraphSnapshotState; png: Promise<Blob> };
+  captureSnapshot(maxEdge?: number): { state: GraphSnapshotState; png: Promise<Blob> };
   setRows(rows: string[]): void;
   onChange(callback: (rows: string[]) => void): void;
   onEdit(callback: () => void): void;
@@ -91,6 +91,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   const reset = document.getElementById('app-reset') as HTMLButtonElement;
   // 宿主可能继续使用包含旧版工具栏的页面。
   const attach = document.getElementById('app-attach-graph') as HTMLButtonElement | null;
+  const save = document.getElementById('app-save-graph') as HTMLButtonElement | null;
   // The page markup says "Expand" in text; swap in the icon before any host context.
   const labelExpand = (label: 'Expand' | 'Collapse') => {
     if (expand.getAttribute('aria-label') === label) return;
@@ -123,6 +124,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   let closing = false;
   let changingMode = false;
   let attaching = false;
+  let saving = false;
   let attached: GraphAttachment | undefined;
   let attachmentRevision = 0;
   let contextWrites = Promise.resolve();
@@ -160,6 +162,10 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
     if (attach) {
       attach.hidden = !hasResult;
       attach.disabled = attaching;
+    }
+    if (save) {
+      save.hidden = !hasResult;
+      save.disabled = saving;
     }
   }
 
@@ -244,6 +250,36 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
       if (!closing && hasResult && captureSource === source) status.textContent = '未能附上当前图，请重试。';
     } finally {
       attaching = false;
+      if (!closing) syncReset();
+    }
+  }
+
+  async function saveCurrentGraph() {
+    if (!hasResult || closing || saving) return;
+    if (!app.getHostCapabilities()?.downloadFile) {
+      status.textContent = '当前宿主不支持保存图片。可以打开独立网页后导出。';
+      if (fallback) fallback.hidden = false;
+      return;
+    }
+
+    saving = true;
+    syncReset();
+    status.textContent = '正在准备 PNG…';
+    const captureSource = source;
+    try {
+      const { png } = editor.captureSnapshot(Infinity);
+      const { data } = await imageContent(await png);
+      if (closing) return;
+      const { isError } = await app.downloadFile({
+        contents: [
+          { type: 'resource', resource: { uri: 'file:///bytemath-graph.png', mimeType: 'image/png', blob: data } },
+        ],
+      });
+      if (!closing && source === captureSource) status.textContent = isError ? '图片未保存。' : 'PNG 已交给宿主下载。';
+    } catch {
+      if (!closing && source === captureSource) status.textContent = '未能保存图片，请重试。';
+    } finally {
+      saving = false;
       if (!closing) syncReset();
     }
   }
@@ -421,6 +457,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
 
   reset.addEventListener('click', resetGraph, { signal: events.signal });
   attach?.addEventListener('click', () => void attachCurrentGraph(), { signal: events.signal });
+  save?.addEventListener('click', () => void saveCurrentGraph(), { signal: events.signal });
   async function requestMode(mode: 'inline' | 'fullscreen') {
     if (closing || !connected || changingMode || !context.availableDisplayModes?.includes(mode)) return;
     changingMode = true;

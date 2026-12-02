@@ -3099,10 +3099,10 @@ if (!embedded) {
 export function graphEditor(): GraphEditor {
   return {
     getRows: () => equations.map(e => e.text),
-    captureSnapshot() {
+    captureSnapshot(maxEdge = 1280) {
       flushViewportWriteback();
       const time = graphTime();
-      const frame = snapshotCanvas({ gl: canvas, overlay, render: () => render(time) }, 1280);
+      const frame = snapshotCanvas({ gl: canvas, overlay, render: () => render(time) }, maxEdge);
       // 在异步编码前复制状态，公式、视角和时间都取自刚绘制的这一帧。
       const state = {
         equations: equations.map(eq => eq.text),

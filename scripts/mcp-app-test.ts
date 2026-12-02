@@ -1,6 +1,7 @@
 /** 内嵌页面冒烟测试，支持线上构建和本地开发服务器。 */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
+import { readFile } from 'node:fs/promises';
 
 const origin = process.env.MCP_TEST_ORIGIN ?? 'http://localhost:5198';
 async function rpc(method: string, params: object = {}) {
@@ -149,7 +150,11 @@ try {
           response = {
             protocolVersion: message.params.protocolVersion,
             hostInfo: { name: 'test-host', version: '1' },
-            hostCapabilities: { openLinks: {}, updateModelContext: { structuredContent: {}, image: {} } },
+            hostCapabilities: {
+              openLinks: {},
+              downloadFile: {},
+              updateModelContext: { structuredContent: {}, image: {} },
+            },
             hostContext: {
               theme: 'dark',
               displayMode: 'inline',
@@ -172,6 +177,16 @@ try {
           state.sendInput({ equations: ['a = 2', 'y = a sin('] }, true);
         if (message.method === 'ui/notifications/size-changed') frame.style.height = `${message.params.height}px`;
         if (message.method === 'ui/request-display-mode') response = { mode: state.forcedMode ?? message.params.mode };
+        if (message.method === 'ui/download-file') {
+          if (state.rejectDownload) response = { isError: true };
+          else {
+            const { uri, mimeType, blob } = message.params.contents[0].resource;
+            const link = document.createElement('a');
+            link.download = new URL(uri).pathname.slice(1);
+            link.href = `data:${mimeType};base64,${blob}`;
+            link.click();
+          }
+        }
         if (message.id !== undefined)
           frame.contentWindow!.postMessage({ jsonrpc: '2.0', id: message.id, result: response }, '*');
       });
@@ -204,6 +219,7 @@ try {
   assert.equal(await frame.locator('#app-status').textContent(), 'Drawing graph…');
   assert.ok(await frame.locator('#app-reset').isHidden(), 'Reset waits for a confirmed graph');
   assert.ok(await frame.locator('#app-attach-graph').isHidden(), '图像附件等待已确认的图表');
+  assert.ok(await frame.locator('#app-save-graph').isHidden(), '保存图片等待已确认的图表');
   await page.evaluate(() => (window as any).sendInput({ equations: ['a = 2', 'y = a sin(x)'] }));
   await frame.waitForFunction(() => document.getElementById('app-status')?.textContent === '');
   assert.ok(
@@ -303,6 +319,35 @@ try {
   const zoomedState = zoomedSnapshot.structuredContent.graph_snapshot;
   assert.notDeepEqual(zoomedState.panels[0].x_range, firstState.panels[0].x_range, '截图记录手势后的实际视角');
   assert.notEqual(zoomedSnapshot.content[0].data, firstSnapshot.content[0].data, '缩放改变实际截图');
+
+  const saveGraph = frame.getByRole('button', { name: '保存图片' });
+  await page.setViewportSize({ width: 1440, height: 700 });
+  await frame.waitForFunction(() => document.querySelector<HTMLCanvasElement>('#gl')!.width > 1280);
+  const originalSize = await frame.locator('#gl').evaluate((canvas: HTMLCanvasElement) => ({
+    width: canvas.width,
+    height: canvas.height,
+  }));
+  const downloadReady = page.waitForEvent('download');
+  await saveGraph.click();
+  const download = await downloadReady;
+  assert.equal(download.suggestedFilename(), 'bytemath-graph.png');
+  const downloadPath = await download.path();
+  assert.ok(downloadPath);
+  const savedPng = await readFile(downloadPath);
+  const exported = await page.evaluate(
+    () => (window as any).messages.find((m: any) => m.method === 'ui/download-file').params.contents[0].resource,
+  );
+  assert.equal(exported.mimeType, 'image/png');
+  assert.deepEqual(savedPng, Buffer.from(exported.blob, 'base64'));
+  assert.equal(savedPng.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(savedPng.readUInt32BE(16), originalSize.width, '下载保留画布原始宽度');
+  assert.equal(savedPng.readUInt32BE(20), originalSize.height, '下载保留画布原始高度');
+  await frame.getByText('PNG 已交给宿主下载。').waitFor();
+  await page.evaluate(() => ((window as any).rejectDownload = true));
+  await saveGraph.click();
+  await frame.getByText('图片未保存。').waitFor();
+  assert.ok(await saveGraph.isEnabled(), '下载未完成后仍可重试');
+  await page.setViewportSize({ width: 900, height: 700 });
 
   await frame.locator('.eq-slider input[type=range]').evaluate((input: HTMLInputElement) => {
     input.value = '4';
