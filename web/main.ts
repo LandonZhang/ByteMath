@@ -97,7 +97,7 @@ import { shortHash } from '../lib/hash.ts';
 import { lookup as lookupFile, loadRefs, ingest, listFiles, removeFile } from './filestore.ts';
 import { panelIndices } from '../lib/panels.ts';
 import { type View2D, niceSpacing } from './render2d.ts';
-import { type Camera3D, cameraMatrices, projectToScreen } from './render3d.ts';
+import { type Camera3D, cameraBoxR, cameraMatrices, projectToScreen } from './render3d.ts';
 import { assignColors, takesColor } from '../lib/palette.ts';
 import { type SurfaceMap, surfacePoint, surfaceMapping } from '../lib/surface-map.ts';
 import { raySurface, surfacePixel, onSurface } from '../lib/surface-pick.ts';
@@ -1147,6 +1147,9 @@ function fillTablePreview(ui: TableUI, info: string, data: Table) {
  */
 export function reconcile() {
   if (stateResetBtn) stateResetBtn.hidden = !app.stateSys;
+  if (app.hoverEqId !== null && !equations.some(e => e.id === app.hoverEqId)) app.hoverEqId = null;
+  if (app.focusEqId !== null && !equations.some(e => e.id === app.focusEqId)) app.focusEqId = null;
+  if (app.canvasHoverEqId !== null && !equations.some(e => e.id === app.canvasHoverEqId)) app.canvasHoverEqId = null;
   const lines = lineEls();
   lines.forEach((line, i) => {
     const eq = equations[i];
@@ -1332,6 +1335,23 @@ export function reconcile() {
     el.classList.toggle('eq-hidden', hide);
   }
   badge();
+  syncCanvasHoverLines();
+}
+
+/** 同步左侧列表中与当前画布悬停元素对应的行高亮（若行在折叠组内则高亮其标题行）。 */
+function syncCanvasHoverLines() {
+  const lines = lineEls();
+  let groupHead: HTMLElement | null = null;
+  let targetHead: HTMLElement | null = null;
+  lines.forEach((line, i) => {
+    const eq = equations[i];
+    if (!eq) return;
+    if (eq.comment) groupHead = line;
+    const hit = app.canvasHoverEqId !== null && eq.id === app.canvasHoverEqId;
+    if (hit && line.classList.contains('eq-hidden') && groupHead) targetHead = groupHead;
+    line.classList.toggle('eq-canvas-hover', hit && !line.classList.contains('eq-hidden'));
+  });
+  if (targetHead) (targetHead as HTMLElement).classList.add('eq-canvas-hover');
 }
 
 /** Full rebuild of the editable DOM from state (loses caret; callers restore). */
@@ -1934,11 +1954,43 @@ listEl.addEventListener('click', e => {
   if (eq) gutterAct(eq);
 });
 
+/** 更新左侧悬停行 id，触发画布聚光灯重绘。 */
+function setHoverEq(id: number | null) {
+  if (app.hoverEqId === id) return;
+  app.hoverEqId = id;
+  requestRender();
+}
+
+/** 根据编辑器当前焦点与光标位置同步光标聚光灯行 id。 */
+function syncFocusEq() {
+  const active = document.activeElement === listEl;
+  const pos = active ? caretPos() : null;
+  const next = pos ? (equations[pos.line]?.id ?? null) : null;
+  if (app.focusEqId === next) return;
+  app.focusEqId = next;
+  requestRender();
+}
+
+listEl.addEventListener('pointermove', e => {
+  if (e.pointerType === 'touch') return;
+  const line = e.target instanceof HTMLElement ? e.target.closest('.eq-line') : null;
+  const idx = line ? lineEls().indexOf(line as HTMLElement) : -1;
+  setHoverEq(idx >= 0 ? (equations[idx]?.id ?? null) : null);
+});
+listEl.addEventListener('pointerleave', () => setHoverEq(null));
+listEl.addEventListener('focus', syncFocusEq);
+listEl.addEventListener('blur', () => {
+  if (app.focusEqId === null) return;
+  app.focusEqId = null;
+  requestRender();
+});
+
 // Highlight the line holding the caret (no per-line focus to key off).
 let focusedLine: number | undefined;
 document.addEventListener('selectionchange', () => {
   const pos = caretPos();
   lineEls().forEach((line, i) => line.classList.toggle('focused', i === pos?.line));
+  syncFocusEq();
   // Leaving a row is when its hash gets pinned. pinTableHashes skips whatever
   // line the caret is on, so without this the exception outlives the editing:
   // type `open("people.csv")`, click away, share, and the link is unpinned.
@@ -2269,6 +2321,38 @@ interface Hover {
   color: string;
   panel: Panel;
   at?: [number, number];
+  eq?: Equation;
+}
+
+/** 提取画布悬停提示使用的来源行标题：优先显示注释内容，否则回退到表达式文本。 */
+function rowLabel(eq: Equation): string {
+  const at = noteStart(eq.text);
+  if (at >= 0) {
+    const note = eq.text
+      .slice(at)
+      .replace(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})(?![\w])/i, '')
+      .replace(/^#/, '')
+      .trim();
+    if (note) return note.length > 36 ? `${note.slice(0, 35)}…` : note;
+  }
+  const code = stripNote(eq.text).trim() || eq.text.trim();
+  return code.length > 36 ? `${code.slice(0, 35)}…` : code;
+}
+
+/** 计算点 (px, py) 到线段 (ax, ay)-(bx, by) 的最短距离及线段参数 t∈[0,1]。 */
+function segDistPx(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): { dist: number; t: number } {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) : 0;
+  return { dist: Math.hypot(px - (ax + t * dx), py - (ay + t * dy)), t };
 }
 
 let hover: Hover | null = null;
@@ -2449,20 +2533,36 @@ function setHover(next: Hover | null) {
     hover?.pt === next?.pt ||
     (hover && next && hover.pt.x === next.pt.x && hover.pt.y === next.pt.y && hover.pt.lines[0] === next.pt.lines[0]);
   const still = hover?.at?.[0] === next?.at?.[0] && hover?.at?.[1] === next?.at?.[1];
-  if (same && still && hover?.color === next?.color && hover?.panel === next?.panel) return;
+  if (same && still && hover?.color === next?.color && hover?.panel === next?.panel && hover?.eq === next?.eq) return;
   hover = next;
+  const nextEqId = (hover?.eq?.familyParent ?? hover?.eq)?.id ?? null;
+  if (app.canvasHoverEqId !== nextEqId) {
+    app.canvasHoverEqId = nextEqId;
+    syncCanvasHoverLines();
+  }
   if (!hover) {
     tooltip.style.display = 'none';
   } else {
     const { rect, toSx, toSy } = screenMap();
     const [sx, sy] = hover.at ?? [toSx(hover.pt.x), toSy(hover.pt.y)];
+    const nodes: Array<Node | string> = [];
+    if (hover.eq) {
+      const src = document.createElement('span');
+      src.className = 'tip-source';
+      const dot = document.createElement('span');
+      dot.className = 'tip-dot';
+      dot.style.background = hover.color;
+      src.append(dot, rowLabel(hover.eq));
+      nodes.push(src);
+    }
     // The first line a muted heading: a span, as ::first-line's smaller
     // font would size the whole box (Chromium) and clip a longer line.
     const [head, ...rest] = hover.pt.lines;
     const heading = document.createElement('span');
     heading.className = 'tip-head';
     heading.textContent = head;
-    tooltip.replaceChildren(heading, ...rest.map(line => `\n${line}`));
+    nodes.push(heading, ...rest.map(line => `\n${line}`));
+    tooltip.replaceChildren(...nodes);
     tooltip.style.borderColor = hover.color;
     tooltip.style.left = `${rect.left + sx + 14}px`;
     tooltip.style.top = `${rect.top + sy + 12}px`;
@@ -2487,7 +2587,7 @@ export function followSurfaceHover() {
 function updateHover(clientX: number, clientY: number) {
   if (app.mode !== '2d') {
     hoverCamera = cameraKey(app.camera);
-    setHover(surfaceHover(clientX, clientY));
+    setHover(pick3DHover(clientX, clientY));
     return;
   }
   const { rect, toSx, toSy } = screenMap();
@@ -2502,8 +2602,22 @@ function updateHover(clientX: number, clientY: number) {
       const d = Math.hypot(toSx(pt.x) - mx, toSy(pt.y) - my);
       if (d < bestD) {
         bestD = d;
-        best = { pt, color: cssColor(baseColor(eq)), panel: app.cur };
+        best = { pt, color: cssColor(baseColor(eq)), panel: app.cur, eq };
       }
+    }
+  }
+  // 同时拾取二维点、标签锚点与折线/向量图元，补齐非 implicit2d 行的反向定位。
+  for (const item of app.cur.picks) {
+    if (item.kind !== 'point2d') continue;
+    const d = Math.hypot(toSx(item.x) - mx, toSy(item.y) - my);
+    if (d < bestD) {
+      bestD = d;
+      const lines = [
+        ...(item.label ? [item.label] : []),
+        `x = ${fmtTraced(item.x, app.view.upp)}`,
+        `y = ${fmtTraced(item.y, app.view.upp)}`,
+      ];
+      best = { pt: { x: item.x, y: item.y, lines }, color: cssColor(baseColor(item.eq)), panel: app.cur, eq: item.eq };
     }
   }
   // No notable point near: trace the nearest curve instead, reading (x, y)
@@ -2532,7 +2646,25 @@ function updateHover(clientX: number, clientY: number) {
         const lines = maps?.plane
           ? ['on curve', ...readPlane(maps.plane, hit.x, hit.y, sx, sy)]
           : ['on curve', `x = ${read(maps?.x, hit.x, sx)}`, `y = ${read(maps?.y, hit.y, sy)}`];
-        best = { pt: { x: hit.x, y: hit.y, lines }, color: cssColor(baseColor(eq)), panel: app.cur };
+        best = { pt: { x: hit.x, y: hit.y, lines }, color: cssColor(baseColor(eq)), panel: app.cur, eq };
+      }
+    }
+    for (const item of app.cur.picks) {
+      if (item.kind !== 'line2d') continue;
+      const { pts } = item;
+      for (let i = 0; i + 3 < pts.length; i += 2) {
+        const [x0, y0, x1, y1] = [pts[i], pts[i + 1], pts[i + 2], pts[i + 3]];
+        if (!isFinite(x0) || !isFinite(y0) || !isFinite(x1) || !isFinite(y1)) continue;
+        const seg = segDistPx(mx, my, toSx(x0), toSy(y0), toSx(x1), toSy(y1));
+        if (seg.dist < bestT) {
+          bestT = seg.dist;
+          const hx = x0 + seg.t * (x1 - x0);
+          const hy = y0 + seg.t * (y1 - y0);
+          const lines = maps?.plane
+            ? ['on curve', ...readPlane(maps.plane, hx, hy, sx, sy)]
+            : ['on curve', `x = ${read(maps?.x, hx, sx)}`, `y = ${read(maps?.y, hy, sy)}`];
+          best = { pt: { x: hx, y: hy, lines }, color: cssColor(baseColor(item.eq)), panel: app.cur, eq: item.eq };
+        }
       }
     }
   }
@@ -2547,6 +2679,22 @@ function readPlane(plane: PlaneMap, X: number, Y: number, sx: number, sy: number
   return [`x = ${fmtTraced(x, px || sx)}`, `y = ${fmtTraced(y, py || sx)}`];
 }
 
+/** 计算画布指针处对应的 3D 相机射线与世界坐标→画布 CSS 坐标投影函数。 */
+function cameraRay(clientX: number, clientY: number) {
+  const rect = canvas.getBoundingClientRect();
+  const box = panelClientRect();
+  const { vp, invVp, eye } = cameraMatrices(app.camera, box.width / box.height);
+  const nx = ((clientX - box.left) / box.width) * 2 - 1;
+  const ny = 1 - ((clientY - box.top) / box.height) * 2;
+  const w = invVp[3] * nx + invVp[7] * ny + invVp[11] + invVp[15];
+  const dir = [0, 1, 2].map(k => (invVp[k] * nx + invVp[4 + k] * ny + invVp[8 + k] + invVp[12 + k]) / w - eye[k]);
+  const toCanvas = (p: readonly number[]): [number, number] | null => {
+    const at = projectToScreen(vp, p, box.width, box.height);
+    return at && [at[0] + box.left - rect.left, at[1] + box.top - rect.top];
+  };
+  return { rect, mx: clientX - rect.left, my: clientY - rect.top, eye, dir, toCanvas };
+}
+
 /**
  * The surface of the current panel (if it draws on one) under a client
  * position: the ray from the eye through it met with the surface
@@ -2557,21 +2705,10 @@ function readPlane(plane: PlaneMap, X: number, Y: number, sx: number, sy: number
 function surfaceAt(clientX: number, clientY: number) {
   const surface = app.mode === '3d' ? panelSurface(app.cur) : undefined;
   if (!surface) return null;
-  const rect = canvas.getBoundingClientRect();
-  const box = panelClientRect();
   const coordinates = app.cur.coordinates3D;
   const range = coordinates?.bounds ? bounds3D(coordinates) : undefined;
   const visible = range && ((p: readonly number[]) => insideBox3D(p, range));
-  const { vp, invVp, eye } = cameraMatrices(app.camera, box.width / box.height);
-  // The pixel on the far plane, back into space.
-  const nx = ((clientX - box.left) / box.width) * 2 - 1;
-  const ny = 1 - ((clientY - box.top) / box.height) * 2;
-  const w = invVp[3] * nx + invVp[7] * ny + invVp[11] + invVp[15];
-  const dir = [0, 1, 2].map(k => (invVp[k] * nx + invVp[4 + k] * ny + invVp[8 + k] + invVp[12 + k]) / w - eye[k]);
-  const toCanvas = (p: readonly number[]): [number, number] | null => {
-    const at = projectToScreen(vp, p, box.width, box.height);
-    return at && [at[0] + box.left - rect.left, at[1] + box.top - rect.top];
-  };
+  const { eye, dir, toCanvas } = cameraRay(clientX, clientY);
   return {
     surface,
     hit: raySurface(surface, eye, dir, visible),
@@ -2585,7 +2722,7 @@ function surfaceAt(clientX: number, clientY: number) {
         p.map((v, k) => v - eye[k]),
         visible,
       );
-      return !h || h.t > 0.999;
+      return !h || h.t > 0.99;
     },
   };
 }
@@ -2596,7 +2733,7 @@ function surfaceAt(clientX: number, clientY: number) {
  * surface, x and y there. Each with the scalar and vector fields' values
  * there.
  */
-function surfaceHover(clientX: number, clientY: number): Hover | null {
+function surfaceHover(clientX: number, clientY: number): { hover: Hover; hitT?: number } | null {
   const on = surfaceAt(clientX, clientY);
   if (!on) return null;
   const { surface, hit, toCanvas, units, seen } = on;
@@ -2619,7 +2756,7 @@ function surfaceHover(clientX: number, clientY: number): Hover | null {
     if (!n || n.dist >= bestD || !seen(n.p)) continue;
     bestD = n.dist;
     const lines = [...(d.label ? [d.label] : []), ...read(d.x, d.y)];
-    best = { pt: { x: d.x, y: d.y, lines }, color: cssColor(d.color), panel: app.cur, at: n.at };
+    best = { pt: { x: d.x, y: d.y, lines }, color: cssColor(d.color), panel: app.cur, at: n.at, eq: d.eq };
   }
   const here = panels.indexOf(app.cur);
   const drawn = equations.filter(eq => panelOf(eq) === here && !eq.error && eq.cls && !eq.cls.needs3D);
@@ -2640,6 +2777,7 @@ function surfaceHover(clientX: number, clientY: number): Hover | null {
         color: cssColor(baseColor(eq)),
         panel: app.cur,
         at: n.at,
+        eq,
       };
     }
     best ??= {
@@ -2669,7 +2807,98 @@ function surfaceHover(clientX: number, clientY: number): Hover | null {
     const name = eq.text.length > 24 ? `${eq.text.slice(0, 23)}…` : eq.text;
     best.pt.lines.push(`${name} ${value}`);
   }
-  return best;
+  return { hover: best, hitT: hit?.t };
+}
+
+/** 3D 综合悬停拾取：优先曲面上的点/曲线，其次空间点/标签、3D 曲线/向量与投影平面。 */
+function pick3DHover(clientX: number, clientY: number): Hover | null {
+  const surf = surfaceHover(clientX, clientY);
+  if (surf?.hover.eq) return surf.hover;
+  const on = surfaceAt(clientX, clientY);
+  const { mx, my, eye, dir, toCanvas } = cameraRay(clientX, clientY);
+  const fmt3 = (p: readonly number[]) => {
+    const step = app.camera.radius * 0.005;
+    return [`x = ${fmtTraced(p[0], step)}`, `y = ${fmtTraced(p[1], step)}`, `z = ${fmtTraced(p[2], step)}`];
+  };
+
+  let bestPt: Hover | null = null;
+  let bestD = 16;
+  for (const item of app.cur.picks) {
+    if (item.kind !== 'point3d') continue;
+    if (on && !on.seen(item.pos)) continue;
+    const at = toCanvas(item.pos);
+    if (!at) continue;
+    const d = Math.hypot(at[0] - mx, at[1] - my);
+    if (d < bestD) {
+      bestD = d;
+      const lines = [...(item.label ? [item.label] : []), ...fmt3(item.pos)];
+      bestPt = {
+        pt: { x: item.pos[0], y: item.pos[1], lines },
+        color: cssColor(baseColor(item.eq)),
+        panel: app.cur,
+        at,
+        eq: item.eq,
+      };
+    }
+  }
+  if (bestPt) return bestPt;
+
+  let bestLine: Hover | null = null;
+  let bestT = 10;
+  for (const item of app.cur.picks) {
+    if (item.kind !== 'line3d') continue;
+    const { pts } = item;
+    for (let i = 0; i + 5 < pts.length; i += 3) {
+      const p0 = [pts[i], pts[i + 1], pts[i + 2]];
+      const p1 = [pts[i + 3], pts[i + 4], pts[i + 5]];
+      if (!p0.every(isFinite) || !p1.every(isFinite)) continue;
+      const a = toCanvas(p0);
+      const b = toCanvas(p1);
+      if (!a || !b) continue;
+      const seg = segDistPx(mx, my, a[0], a[1], b[0], b[1]);
+      if (seg.dist >= bestT) continue;
+      const hitPos = [
+        p0[0] + seg.t * (p1[0] - p0[0]),
+        p0[1] + seg.t * (p1[1] - p0[1]),
+        p0[2] + seg.t * (p1[2] - p0[2]),
+      ];
+      if (on && !on.seen(hitPos)) continue;
+      bestT = seg.dist;
+      bestLine = {
+        pt: { x: hitPos[0], y: hitPos[1], lines: ['on curve', ...fmt3(hitPos)] },
+        color: cssColor(baseColor(item.eq)),
+        panel: app.cur,
+        at: [a[0] + seg.t * (b[0] - a[0]), a[1] + seg.t * (b[1] - a[1])],
+        eq: item.eq,
+      };
+    }
+  }
+  if (bestLine) return bestLine;
+
+  const boxR = cameraBoxR(app.camera);
+  const range = app.cur.coordinates3D?.bounds ? bounds3D(app.cur.coordinates3D) : undefined;
+  let bestPlane: Hover | null = null;
+  let bestHitT = surf?.hitT ?? Infinity;
+  for (const item of app.cur.picks) {
+    if (item.kind !== 'plane3d') continue;
+    const [a, b, c, d] = item.coeffs;
+    const den = a * dir[0] + b * dir[1] + c * dir[2];
+    const nLen = Math.hypot(a, b, c);
+    if (!(Math.abs(den) > 1e-12 * nLen)) continue;
+    const t = -(a * eye[0] + b * eye[1] + c * eye[2] + d) / den;
+    if (!(t > 0 && t < bestHitT)) continue;
+    const p = [eye[0] + t * dir[0], eye[1] + t * dir[1], eye[2] + t * dir[2]];
+    if (range ? !insideBox3D(p, range) : Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])) > boxR) continue;
+    bestHitT = t;
+    bestPlane = {
+      pt: { x: p[0], y: p[1], lines: ['on plane', ...fmt3(p)] },
+      color: cssColor(baseColor(item.eq)),
+      panel: app.cur,
+      at: toCanvas(p) ?? [mx, my],
+      eq: item.eq,
+    };
+  }
+  return bestPlane ?? surf?.hover ?? null;
 }
 
 /** Marker for the hovered point, drawn over the axis labels. */
@@ -2706,6 +2935,7 @@ let pinchDist = 0;
 let downX = 0;
 let downY = 0;
 let dragMoved = false;
+let downHoverEq: Equation | null = null;
 
 /** Zoom by `factor` keeping the math point under (clientX, clientY) fixed. */
 function zoomAt(clientX: number, clientY: number, factor: number) {
@@ -2728,6 +2958,7 @@ function zoomAt(clientX: number, clientY: number, factor: number) {
 }
 
 canvas.addEventListener('pointerdown', e => {
+  downHoverEq = (e.metaKey || e.ctrlKey) && e.button === 0 ? (hover?.eq ?? null) : null;
   setHover(null); // a tooltip must not survive the gesture that moves the plot
   lastHoverAt = null; // nor may a deferred recompute re-pick mid-gesture
   // A gesture belongs to the panel it starts in, wherever it wanders.
@@ -2879,11 +3110,18 @@ const endPointer = (e: PointerEvent) => {
 };
 canvas.addEventListener('pointerup', e => {
   const dragged = grab !== null;
+  const jumpEq = downHoverEq;
+  downHoverEq = null;
   endPointer(e);
   if (dragged) {
     coalesce = null; // seal the drag as one undo entry
     canvas.style.cursor = 'grab';
     return; // releasing a point never drops a seed
+  }
+  if (jumpEq && !dragMoved) {
+    const idx = equations.indexOf(jumpEq.familyParent ?? jumpEq);
+    if (idx >= 0) jumpToRow(idx);
+    return;
   }
   // A motionless primary-button click in 2D drops an integral-curve seed on
   // vector fields; right/shift clicks are pan gestures, not seeds.
@@ -3067,6 +3305,15 @@ renderAll();
 buildExamplesMenu();
 void refreshFileMenu();
 
+const renderClean = (time?: number) => {
+  app.capturing = true;
+  try {
+    render(time);
+  } finally {
+    app.capturing = false;
+  }
+};
+
 if (!embedded) {
   document.getElementById('try-another')?.addEventListener('click', () => {
     const store = typeof localStorage === 'undefined' ? null : localStorage;
@@ -3082,7 +3329,7 @@ if (!embedded) {
   app.capture = attachCapture({
     gl: canvas,
     overlay,
-    render,
+    render: () => renderClean(),
     requestRender,
     notice: showNotice,
     onRecording(on) {
@@ -3109,7 +3356,7 @@ export function graphEditor(): GraphEditor {
     captureSnapshot(maxEdge = 1280) {
       flushViewportWriteback();
       const time = graphTime();
-      const frame = snapshotCanvas({ gl: canvas, overlay, render: () => render(time) }, maxEdge);
+      const frame = snapshotCanvas({ gl: canvas, overlay, render: () => renderClean(time) }, maxEdge);
       // 在异步编码前复制状态，公式、视角和时间都取自刚绘制的这一帧。
       const state = {
         equations: equations.map(eq => eq.text),
@@ -3224,30 +3471,32 @@ function definitionRow(name: string): number {
   return equations.findIndex(eq => !eq.comment && head.test(canonicalName(stripNote(eq.text))));
 }
 
+/** 跳转到指定行：若处于折叠分组内则先展开，再移动光标、滚动可视区并触发闪烁动画。 */
+function jumpToRow(row: number) {
+  for (let i = row; i >= 0; i--) {
+    if (!equations[i].comment) continue;
+    if (equations[i].collapsed) {
+      equations[i].collapsed = undefined;
+      reconcile();
+    }
+    break;
+  }
+  listEl.focus();
+  setCaret(row, equations[row].text.length);
+  const line = lineEls()[row];
+  line?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  line?.classList.remove('eq-flash');
+  void line?.offsetWidth; // restart the animation on a repeat jump
+  line?.classList.add('eq-flash');
+}
+
 // Colour, and hover cards that say what a name is; ⌘-click goes to its row.
 app.repaintHighlights = initHighlight(listEl, {
   lines: lineEls,
   lineText,
   env: () => app.defs,
   definitionRow,
-  goTo: row => {
-    // A definition inside a collapsed group opens the group.
-    for (let i = row; i >= 0; i--) {
-      if (!equations[i].comment) continue;
-      if (equations[i].collapsed) {
-        equations[i].collapsed = undefined;
-        reconcile();
-      }
-      break;
-    }
-    listEl.focus();
-    setCaret(row, equations[row].text.length);
-    const line = lineEls()[row];
-    line?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-    line?.classList.remove('eq-flash');
-    void line?.offsetWidth; // restart the animation on a repeat jump
-    line?.classList.add('eq-flash');
-  },
+  goTo: jumpToRow,
 }).repaint;
 
 // Completion is an ordinary text edit, with the same undo and URL path as typing.

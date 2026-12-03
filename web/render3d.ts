@@ -1374,10 +1374,11 @@ export interface Scene3D {
     /** Closed, with its first vertex repeated last: fill it as a fan. */
     fill?: boolean;
     fade?: boolean;
+    alpha?: number;
   }>;
   /** Disconnected segments (comb teeth, hull edges), drawn as vertex pairs.
    * Retained arrays are immutable and can keep their GPU buffers. */
-  segments: Array<{ pts: Float32Array; color: [number, number, number]; retained?: boolean }>;
+  segments: Array<{ pts: Float32Array; color: [number, number, number]; retained?: boolean; alpha?: number }>;
   /** Indexed position+normal meshes (curve tubes, hull solids) with material UVs. */
   tubes: Array<{
     positions: Float32Array;
@@ -1393,7 +1394,13 @@ export interface Scene3D {
   }>;
   /** Dots. `group` is the row a point came from: consecutive points of one
    *  group (and colour) are a cloud, sized and faded together. */
-  points: Array<{ pos: [number, number, number]; color: [number, number, number]; label?: string; group?: unknown }>;
+  points: Array<{
+    pos: [number, number, number];
+    color: [number, number, number];
+    label?: string;
+    group?: unknown;
+    hot?: boolean;
+  }>;
   /** Planes a x + b y + c z + d = 0, the GLSL of [a, b, c, d]: drawn
    *  translucent over everything opaque, outlined where they meet the box. */
   planes?: Array<{
@@ -1403,7 +1410,13 @@ export interface Scene3D {
     uniforms?: Record<string, number>;
   }>;
   /** `label(point, "text")` rows: text only, no point sprite. */
-  texts?: Array<{ pos: [number, number, number]; text: string; color: [number, number, number] }>;
+  texts?: Array<{
+    pos: [number, number, number];
+    text: string;
+    color: [number, number, number];
+    hot?: boolean;
+    alpha?: number;
+  }>;
   /** Fields in space, drawn as clouds (see volumeFrag); `scale` is the size
    *  of the field that draws densest, for the box of half-width r at center. */
   volumes?: Array<{
@@ -2071,6 +2084,7 @@ export class Renderer3D {
     for (const c of scene.curves) {
       const cones = c.arrow ? arrowConeInstances(c.pts, finiteRuns(c.pts), boxR, vectorArrowMax) : null;
       const pts = cones ? cones.shafts : c.pts;
+      const alpha = c.alpha ?? 1;
       // One strip per finite run: a NaN vertex inside a strip is undefined
       // behaviour in GL, not a pen lift. A lattice of 2-point glyphs packs
       // as LINES so hundreds of arrows are one draw.
@@ -2091,7 +2105,7 @@ export class Renderer3D {
             ...c.color,
             0,
             1.8 * dpr,
-            1,
+            alpha,
           );
         }
         setCommon(this.axesProgram);
@@ -2108,15 +2122,15 @@ export class Renderer3D {
         setCommon(this.lineProgram);
         gl.uniform3f(gl.getUniformLocation(this.lineProgram, 'uColor'), ...c.color);
         gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW);
-        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), alpha);
         gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uFade'), c.fade ? 1 : 0);
         gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uCount'), pts.length / 3);
         if (c.fill) {
-          gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 0.18);
+          gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 0.18 * alpha);
           gl.depthMask(false);
           gl.drawArrays(gl.TRIANGLE_FAN, 0, pts.length / 3 - 1);
           gl.depthMask(true);
-          gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+          gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), alpha);
         }
         const glyphLattice = c.arrow && runs.length > 1 && runs.every(([, n]) => n === 2);
         if (glyphLattice) {
@@ -2141,7 +2155,7 @@ export class Renderer3D {
         setCommon(this.coneProgram);
         gl.uniform3f(gl.getUniformLocation(this.coneProgram, 'uColor'), ...c.color);
         gl.uniform3f(gl.getUniformLocation(this.coneProgram, 'uEye'), ...eye);
-        gl.uniform1f(gl.getUniformLocation(this.coneProgram, 'uAlpha'), 1);
+        gl.uniform1f(gl.getUniformLocation(this.coneProgram, 'uAlpha'), alpha);
         gl.bindVertexArray(this.coneVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.coneInstBuf);
         gl.bufferData(gl.ARRAY_BUFFER, cones.instances, gl.DYNAMIC_DRAW);
@@ -2152,7 +2166,7 @@ export class Renderer3D {
     }
     for (const s of scene.segments) {
       setCommon(this.lineProgram);
-      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), s.alpha ?? 1);
       gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uFade'), 0);
       gl.uniform3f(gl.getUniformLocation(this.lineProgram, 'uColor'), ...s.color);
       if (s.retained) this.geometry.bind(s.pts, [{ data: s.pts, size: 3 }]);
@@ -2616,18 +2630,43 @@ export function drawLabels3D(
   const { w, h } = beginOverlay(ctx, dpr, box);
   const css = (color: Vec3) => `rgb(${color.map(c => Math.round(c * 255)).join(',')})`;
   ctx.font = 'italic 13px ui-sans-serif, system-ui';
-  for (const { pos, label, color } of points) {
+  for (const p of points) {
+    if (!p.hot) continue;
+    const at = projectToScreen(vp, p.pos, w, h);
+    if (!at) continue;
+    ctx.beginPath();
+    ctx.arc(at[0], at[1], 10, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = theme.pointOutline;
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = css(p.color);
+    ctx.stroke();
+  }
+  for (const { pos, label, color, hot } of points) {
     if (!label) continue;
     const at = projectToScreen(vp, pos, w, h);
     if (!at) continue;
     const depth = viewDepth(vp, pos);
     const off = 7 * Math.min(Math.max(cam.radius / depth, 0.6), POINT_MAX_PX / POINT_PX);
-    ctx.fillStyle = css(color);
-    ctx.fillText(label, at[0] + off, at[1] - off);
+    if (hot) {
+      ctx.save();
+      ctx.font = 'bold 13px ui-sans-serif, system-ui';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = css(theme.bg);
+      ctx.strokeText(label, at[0] + off, at[1] - off);
+      ctx.fillStyle = css(color);
+      ctx.fillText(label, at[0] + off, at[1] - off);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = css(color);
+      ctx.fillText(label, at[0] + off, at[1] - off);
+    }
   }
-  for (const { pos, text, color } of texts) {
+  for (const { pos, text, color, hot, alpha } of texts) {
     const at = projectToScreen(vp, pos, w, h);
-    if (at) drawTextLabel(ctx, text, at[0], at[1], css(color));
+    if (at) drawTextLabel(ctx, text, at[0], at[1], css(color), !!hot, alpha ?? 1);
   }
   ctx.restore();
 }

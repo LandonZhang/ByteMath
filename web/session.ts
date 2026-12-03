@@ -158,7 +158,16 @@ export interface SurfaceDot {
   y: number;
   color: [number, number, number];
   label?: string;
+  eq?: Equation;
 }
+
+/** 画布悬停反向拾取条目：记录面板内可被指针命中的点、标签、折线或平面及其来源行。 */
+export type PickItem =
+  | { kind: 'point2d'; eq: Equation; x: number; y: number; label?: string }
+  | { kind: 'line2d'; eq: Equation; pts: number[] }
+  | { kind: 'point3d'; eq: Equation; pos: [number, number, number]; label?: string }
+  | { kind: 'line3d'; eq: Equation; pts: Float32Array }
+  | { kind: 'plane3d'; eq: Equation; coeffs: [number, number, number, number] };
 
 /** Read-only preview of a data file, under its `open(…)` row. */
 export interface TableUI {
@@ -375,6 +384,8 @@ export interface Panel {
   /** The dots a surface panel carries onto its surface, in x and y, for
    *  hover; rebuilt by every frame. */
   surfaceDots: SurfaceDot[];
+  /** 画布悬停拾取目标（点、标签、折线/向量、3D 平面），每帧重建。 */
+  picks: PickItem[];
   /** Set until the panel has a size, when its opening zoom is picked. */
   fresh: boolean;
 }
@@ -404,6 +415,7 @@ function makePanel(key: number): Panel {
     drops: [],
     grabs: [],
     surfaceDots: [],
+    picks: [],
     fresh: true,
   };
 }
