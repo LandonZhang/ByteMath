@@ -5,8 +5,10 @@ import { GRAPH_UI_URI } from './mcp-app.ts';
 import { clientName } from './mcp-usage.ts';
 import { DISTRIBUTION_MCP_KINDS, PUBLIC_KIND_ROWS } from './typed-values.fixtures.ts';
 import plugin from '../plugin/plugin.json' with { type: 'json' };
+import server from '../server.json' with { type: 'json' };
 
-const URL_BASE = 'https://equation.io/mcp';
+const SITE_ORIGIN = server.websiteUrl;
+const URL_BASE = `${SITE_ORIGIN}/mcp`;
 const ajv = new Ajv({ strict: true });
 const outputValidators = new Map<string, ReturnType<typeof ajv.compile>>();
 
@@ -199,8 +201,8 @@ describe('mcp endpoint', () => {
     });
     const out = body.result.structuredContent;
     expect(out.valid).toBe(true);
-    expect(out.url).toMatch(/^https:\/\/equation\.io\/#/);
-    expect(out.share_url).toMatch(/^https:\/\/equation\.io\/g\//);
+    expect(out.url.startsWith(`${SITE_ORIGIN}/#`)).toBe(true);
+    expect(out.share_url.startsWith(`${SITE_ORIGIN}/g/`)).toBe(true);
     // Chat-app linkifiers cut URLs at bare parens; the codec must escape them.
     expect(out.share_url).not.toMatch(/[()!'*]/);
     expect(out.url).not.toMatch(/[()!'*]/);
@@ -567,7 +569,7 @@ describe('mcp endpoint', () => {
     expect(res.status).toBe(405);
     expect(res.headers.get('Content-Type')).toBe('text/plain; charset=utf-8');
     expect(res.headers.get('Allow')).toBe('POST, OPTIONS');
-    expect(await res.text()).toContain('https://equation.io/mcp');
+    expect(await res.text()).toContain(URL_BASE);
   });
 });
 
@@ -713,13 +715,13 @@ describe('syntax resource', () => {
     const { body } = await rpc('resources/list');
     expect(body.result.resources).toHaveLength(2);
     expect(body.result.resources[0].name).toBe('syntax');
-    expect(body.result.resources[0].uri).toBe('https://equation.io/llms.txt');
+    expect(body.result.resources[0].uri).toBe(`${SITE_ORIGIN}/llms.txt`);
   });
 
   it('serves the /llms.txt asset as the resource body', async () => {
-    const { body } = await rpc('resources/read', { uri: 'https://equation.io/llms.txt' });
+    const { body } = await rpc('resources/read', { uri: `${SITE_ORIGIN}/llms.txt` });
     const [contents] = body.result.contents;
-    expect(contents.uri).toBe('https://equation.io/llms.txt');
+    expect(contents.uri).toBe(`${SITE_ORIGIN}/llms.txt`);
     expect(contents.mimeType).toBe('text/markdown');
     expect(contents.text).toBe(SYNTAX_DOC);
   });
@@ -732,13 +734,13 @@ describe('syntax resource', () => {
     const { body } = await rpc('resources/read', { uri: show._meta.ui.resourceUri });
     const [resource] = body.result.contents;
     expect(resource.mimeType).toBe('text/html;profile=mcp-app');
-    expect(resource.text).toContain('src="https://equation.io/assets/graph.js"');
-    expect(resource.text).toContain('href="https://equation.io/assets/graph.css"');
+    expect(resource.text).toContain(`src="${SITE_ORIGIN}/assets/graph.js"`);
+    expect(resource.text).toContain(`href="${SITE_ORIGIN}/assets/graph.css"`);
     expect(resource.text).not.toContain('__EQUATION_ORIGIN__');
-    expect(resource._meta.ui.csp).toEqual({ resourceDomains: ['https://equation.io', 'blob:'], connectDomains: [] });
+    expect(resource._meta.ui.csp).toEqual({ resourceDomains: [SITE_ORIGIN, 'blob:'], connectDomains: [] });
     expect(resource._meta.ui.permissions).toEqual({ clipboardWrite: {} });
     expect(resource._meta.ui).not.toHaveProperty('domain');
-    expect(resource._meta['openai/widgetDomain']).toBe('https://equation.io');
+    expect(resource._meta['openai/widgetDomain']).toBe(SITE_ORIGIN);
     const args = { equations: ['a = 2', 'y = a sin(x)'] };
     const shown = await rpc('tools/call', { name: 'show_graph', arguments: args });
     const encoded = await rpc('tools/call', { name: 'encode_graph_url', arguments: args });
@@ -769,9 +771,9 @@ describe('syntax resource', () => {
   });
 
   it('names the valid uri when asked for an unknown one', async () => {
-    const { body } = await rpc('resources/read', { uri: 'https://equation.io/nope' });
+    const { body } = await rpc('resources/read', { uri: `${SITE_ORIGIN}/nope` });
     expect(body.error.code).toBe(-32002);
-    expect(body.error.message).toContain('https://equation.io/llms.txt');
+    expect(body.error.message).toContain(`${SITE_ORIGIN}/llms.txt`);
   });
 
   it('keeps tool descriptions short enough to survive client truncation', async () => {
@@ -831,6 +833,22 @@ describe('usage counts', () => {
     );
     expect(res.status).toBe(200);
     expect(usage).toEqual([]);
+  });
+
+  it('serves production graph requests without an analytics binding', async () => {
+    const request = new Request(URL_BASE, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'encode_graph_url', arguments: { equations: ['y = x'] } },
+      }),
+    });
+    const response = await handleMcp(request, new URL(request.url), { ASSETS: env.ASSETS });
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toMatchObject({ result: { structuredContent: { valid: true } } });
   });
 
   it('records why a call was rejected, never the input or the message', async () => {

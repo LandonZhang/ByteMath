@@ -492,7 +492,7 @@ const CORS_HEADERS = {
 export async function handleMcp(
   request: Request,
   url: URL,
-  env: Env & { GRAPH_PREVIEW_ENDPOINT?: string; GRAPH_PREVIEW_TOKEN?: string },
+  env: Env & { GRAPH_PREVIEW_ENDPOINT?: string; GRAPH_PREVIEW_TOKEN?: string; MCP_USAGE?: AnalyticsEngineDataset },
 ): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response(null, {
@@ -530,7 +530,7 @@ export async function handleMcp(
 
   const ctx: RpcContext = {
     origin: url.origin,
-    recordCall: (tool, stats) => recordToolCall(env, request, tool, stats),
+    recordCall: (tool, stats) => recordToolCall(env.MCP_USAGE, request, tool, stats),
     graphHtml: async () => {
       const res = await env.ASSETS.fetch(new Request(new URL('/mcp-app/', url)));
       const html = await res.text();

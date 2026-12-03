@@ -24,6 +24,9 @@
  * Site traffic needs nothing like this: Cloudflare's own zone analytics
  * already count it (scripts/traffic.ts).
  */
+import server from '../server.json' with { type: 'json' };
+
+const PRODUCTION_HOST = new URL(server.websiteUrl).hostname;
 export const TOOL_NAMES = ['encode_graph_url', 'show_graph', 'decode_graph_url'] as const;
 export type Tool = (typeof TOOL_NAMES)[number];
 
@@ -56,17 +59,22 @@ export function clientName(ua: string): string {
   return m ? m[1].slice(0, 32).toLowerCase() : '';
 }
 
-export function recordToolCall(env: Env, request: Request, tool: Tool, stats: CallStats): void {
-  if (new URL(request.url).hostname !== 'equation.io') return;
+export function recordToolCall(
+  usage: AnalyticsEngineDataset | undefined,
+  request: Request,
+  tool: Tool,
+  stats: CallStats,
+): void {
+  if (!usage || new URL(request.url).hostname !== PRODUCTION_HOST) return;
   const client = clientName(request.headers.get('User-Agent') ?? '');
   try {
-    env.MCP_USAGE.writeDataPoint({
+    usage.writeDataPoint({
       blobs: ['call', tool, client, '', stats.failed ?? ''],
       doubles: [stats.rows, stats.errorRows, stats.errorRows > 0 ? 1 : 0, stats.failed ? 1 : 0],
       indexes: [tool],
     });
     for (const type of new Set(stats.types)) {
-      env.MCP_USAGE.writeDataPoint({ blobs: ['type', tool, client, type], indexes: [tool] });
+      usage.writeDataPoint({ blobs: ['type', tool, client, type], indexes: [tool] });
     }
   } catch (e) {
     // Usage counts must never fail a tool call.

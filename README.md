@@ -74,21 +74,8 @@ pnpm run deploy # build and deploy to Cloudflare
 `bytemath-mcp` Worker（边缘服务）。部署任务读取 GitHub `production` 环境中的
 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`，并在发布后验证网页及 `/api/health`。
 
-### Traffic and MCP usage
-
-```sh
-pnpm traffic 7     # needs `wrangler login`
-```
-
-Site visitors come from Cloudflare's own zone analytics. The script counts
-unique IPs per day on each page, using browser user agents only, and lists
-`/mcp` POSTs by client. Nothing on the site collects this.
-
-MCP tool calls are the one thing Cloudflare can't see, because it doesn't
-record request bodies. [`worker/mcp-usage.ts`](worker/mcp-usage.ts) writes one
-Analytics Engine point per `tools/call`: the tool, the client, the graph types,
-and row and error counts, never equation text. Set `CLOUDFLARE_API_TOKEN`, with
-Account Analytics: Read, for the script to include them.
+ByteMath 的生产配置使用 Cloudflare 自带的 Worker 指标。MCP（模型上下文协议）工具计数需要
+额外配置 Analytics Engine（分析引擎）和 `MCP_USAGE` 绑定，当前生产部署未启用该功能。
 
 ## Examples
 
