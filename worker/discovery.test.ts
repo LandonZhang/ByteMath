@@ -41,7 +41,7 @@ describe('AI Catalog', () => {
     expect(body.specVersion).toBe('1.0');
     for (const entry of body.entries) {
       // The publisher segment must be the domain that serves the catalog.
-      expect(entry.identifier).toMatch(/^urn:air:equation\.io(:[a-zA-Z0-9._-]+)+$/);
+      expect(entry.identifier).toBe(`urn:air:${new URL(server.websiteUrl).hostname}:mcp:bytemath`);
       expect(entry.displayName).toBeTruthy();
       expect(entry.type).toBe('application/mcp-server-card+json');
       expect('url' in entry !== 'data' in entry).toBe(true);
@@ -64,7 +64,7 @@ describe('MCP Server Card', () => {
     expect(body.$schema).toBe('https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json');
     expect(body.name).toBe(server.name);
     expect(body.remotes.map((r: { url: string }) => `${r.url}/server-card`)).toEqual([
-      'https://equation.io/mcp/server-card',
+      `${server.remotes[0].url}/server-card`,
     ]);
   });
 

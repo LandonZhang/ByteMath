@@ -12,7 +12,7 @@ const TESTS = ['scripts/csp-test.ts', 'scripts/embed-test.ts', 'scripts/mcp-app-
 
 const server = spawn(
   root + 'node_modules/.bin/wrangler',
-  ['dev', '--config', 'dist-web/equation/wrangler.json', '--port', '5198'],
+  ['dev', '--config', 'dist-web/bytemath_mcp/wrangler.json', '--port', '5198'],
   { cwd: root, stdio: 'ignore' },
 );
 let failed = 0;

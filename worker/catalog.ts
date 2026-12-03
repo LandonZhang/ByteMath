@@ -33,7 +33,7 @@ export const catalog = {
   },
   entries: [
     {
-      identifier: 'urn:air:equation.io:mcp:equation',
+      identifier: `urn:air:${new URL(server.websiteUrl).hostname}:mcp:bytemath`,
       displayName: server.title,
       type: 'application/mcp-server-card+json',
       url: SERVER_CARD_URL,

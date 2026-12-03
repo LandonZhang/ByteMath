@@ -1,6 +1,6 @@
 {
-  "name": "Equation.io — graphing calculator",
-  "short_name": "Equation",
+  "name": "ByteMath — graphing calculator",
+  "short_name": "ByteMath",
   "description": "Plot implicit equations, inequalities, complex functions and 3D surfaces, compiled to your GPU as you type.",
   "start_url": "/",
   "scope": "/",

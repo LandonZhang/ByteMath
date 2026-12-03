@@ -1,7 +1,7 @@
 /**
  * Packs plugin/ into the ZIP the OpenAI Plugins dashboard uploads:
  * `pnpm plugin:zip`. The icon is copied from web/public/icon.svg so the
- * package can't drift from the site's. Writes dist/equation-io-<version>.zip.
+ * package can't drift from the site's. Writes dist/bytemath-<version>.zip.
  */
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';

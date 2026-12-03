@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "equation",
+  "name": "bytemath-mcp",
+  "workers_dev": true,
   "main": "worker/index.ts",
   "compatibility_date": "2026-06-01",
   "assets": {

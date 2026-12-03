@@ -6,17 +6,17 @@
        inherits the translucent status bar and needs the same cover treatment.
        No maximum-scale here: this page is prose, and pinch-zoom should stay. -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Equation.io — graph anything you can write down</title>
-  <meta name="description" content="Equation.io plots implicit equations, inequalities, vector fields, complex functions, fractals, simulations and 3D surfaces straight from your browser, compiled to the GPU as you type.">
+  <title>ByteMath — graph anything you can write down</title>
+  <meta name="description" content="ByteMath plots implicit equations, inequalities, vector fields, complex functions, fractals, simulations and 3D surfaces straight from your browser, compiled to the GPU as you type.">
   <meta name="theme-color" content="#07090e">
   <meta name="color-scheme" content="dark light">
-  <link rel="canonical" href="https://equation.io/about/">
+  <link rel="canonical" href="https://bytemath-mcp.bytemath-lab.workers.dev/about/">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM instructions">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Equation.io — graph anything you can write down">
-  <meta property="og:description" content="Equation.io plots implicit equations, inequalities, vector fields, complex functions, fractals, simulations and 3D surfaces straight from your browser, compiled to the GPU as you type.">
-  <meta property="og:url" content="https://equation.io/about/">
-  <meta property="og:image" content="https://equation.io/shots/hero.png">
+  <meta property="og:title" content="ByteMath — graph anything you can write down">
+  <meta property="og:description" content="ByteMath plots implicit equations, inequalities, vector fields, complex functions, fractals, simulations and 3D surfaces straight from your browser, compiled to the GPU as you type.">
+  <meta property="og:url" content="https://bytemath-mcp.bytemath-lab.workers.dev/about/">
+  <meta property="og:image" content="https://bytemath-mcp.bytemath-lab.workers.dev/shots/hero.png">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -26,12 +26,12 @@
 </head>
 <body>
   <header class="nav">
-    <a class="brand" href="/about/">Equation<span>.io</span></a>
+    <a class="brand" href="/about/">Byte<span>Math</span></a>
     <div class="nav-links">
       <a class="nav-link" href="#gallery">Gallery</a>
       <a class="nav-link" href="#ai">AI apps</a>
       <a class="nav-link" href="#deep-links">Links</a>
-      <a class="nav-link" href="https://github.com/aantthony/equation.io" title="Source code on GitHub" rel="noopener">GitHub</a>
+      <a class="nav-link" href="https://github.com/LandonZhang/ByteMath" title="Source code on GitHub" rel="noopener">GitHub</a>
       <button class="nav-link theme-toggle" id="theme-toggle" type="button" aria-label="Toggle dark mode" title="Toggle dark mode">☾</button>
       <a class="cta" href="/">Start graphing</a>
     </div>
@@ -77,14 +77,14 @@
     <p class="kicker">MCP&nbsp;/&nbsp;AI apps</p>
     <h2 class="display small">Graphs <em>in</em> your AI chat</h2>
     <p>
-      Connect Equation.io to your AI app, then ask for a graph. In ChatGPT and
+      Connect ByteMath to your AI app, then ask for a graph. In ChatGPT and
       Claude it appears right in the conversation — edit the equations, drag
       the sliders, rotate it in 3D — and every graph comes with a link to open
       it here. No account, no API key.
     </p>
     <div class="ai-url">
-      <code>https://equation.io/mcp</code>
-      <button class="copy" type="button" data-copy="https://equation.io/mcp">Copy</button>
+      <code>https://bytemath-mcp.bytemath-lab.workers.dev/mcp</code>
+      <button class="copy" type="button" data-copy="https://bytemath-mcp.bytemath-lab.workers.dev/mcp">Copy</button>
     </div>
 
     <div class="ai-tabs" role="tablist" aria-label="AI app" hidden>
@@ -97,7 +97,7 @@
     <div class="ai-panel" id="chatgpt" role="tabpanel" aria-labelledby="tab-chatgpt">
       <h3>ChatGPT</h3>
       <p>
-        <a href="https://chatgpt.com/plugins/plugin_asdk_app_6abeeccb394081918a1bc17f2c72b341" rel="noopener"><b>Add Equation.io to ChatGPT</b></a>,
+        Add ByteMath as a custom MCP app using the server URL above,
         then ask for a graph: <q>Graph y = a sin(x) with a slider for a.</q>
       </p>
     </div>
@@ -106,14 +106,14 @@
       <h3>Claude</h3>
       <ol>
         <li>In the Claude desktop app or on claude.ai, open <a href="https://claude.ai/customize/connectors" rel="noopener"><b>Customize → Connectors</b></a>.</li>
-        <li>Click <b>Add custom connector</b>, name it <b>Equation.io</b>, paste <code>https://equation.io/mcp</code> and click <b>Add</b>.</li>
+        <li>Click <b>Add custom connector</b>, name it <b>ByteMath</b>, paste <code>https://bytemath-mcp.bytemath-lab.workers.dev/mcp</code> and click <b>Add</b>.</li>
         <li>Ask for a graph: <q>Show me a trefoil knot in 3D.</q> If Claude doesn't reach for it, turn it on under <b>+ → Connectors</b> in the chat.</li>
       </ol>
       <p class="note">
         Works on every plan; the Free plan allows one custom connector. On Team
         and Enterprise, an Owner adds it under <b>Organization settings →
         Connectors</b>. Claude marks custom connectors as unverified —
-        Equation.io needs no sign-in, and its tools only make and read graphs.
+        ByteMath needs no sign-in, and its tools only make and read graphs.
         <a href="https://claude.com/docs/connectors/custom/remote-mcp" rel="noopener">Anthropic's guide</a>
       </p>
     </div>
@@ -122,8 +122,8 @@
       <h3>Grok</h3>
       <ol>
         <li>Open <a href="https://grok.com/connectors" rel="noopener"><b>grok.com/connectors</b></a>.</li>
-        <li>Click <b>New Connector</b>, choose <b>Custom</b>, paste <code>https://equation.io/mcp</code> and add it. There's nothing to sign in to.</li>
-        <li>Ask for a graph: <q>Plot the Lorenz attractor.</q> Grok replies with a link that opens it in Equation.io.</li>
+        <li>Click <b>New Connector</b>, choose <b>Custom</b>, paste <code>https://bytemath-mcp.bytemath-lab.workers.dev/mcp</code> and add it. There's nothing to sign in to.</li>
+        <li>Ask for a graph: <q>Plot the Lorenz attractor.</q> Grok replies with a link that opens it in ByteMath.</li>
       </ol>
       <p class="note">
         On Grok Business and Enterprise, an admin adds the connector for the team first.
@@ -133,9 +133,9 @@
 
     <div class="ai-panel" id="other" role="tabpanel" aria-labelledby="tab-other">
       <h3>Other apps</h3>
-      <p>Any app that connects to remote MCP servers can use Equation.io:</p>
+      <p>Any app that connects to remote MCP servers can use ByteMath:</p>
       <dl>
-        <dt>Server URL</dt><dd><code>https://equation.io/mcp</code></dd>
+        <dt>Server URL</dt><dd><code>https://bytemath-mcp.bytemath-lab.workers.dev/mcp</code></dd>
         <dt>Transport</dt><dd>Streamable HTTP</dd>
         <dt>Authentication</dt><dd>None</dd>
       </dl>
@@ -150,10 +150,10 @@
     <p class="kicker">URL&nbsp;/&nbsp;API</p>
     <h2 class="display small">The link <em>is</em> the graph</h2>
     <p>
-      Every graph <em>is</em> a URL. To open Equation.io with equations already
+      Every graph <em>is</em> a URL. To open ByteMath with equations already
       rendered, build a link of the form:
     </p>
-    <pre><code>https://equation.io/#<b>&lt;equation&gt;</b>;<b>&lt;equation&gt;</b>;...</code></pre>
+    <pre><code>https://bytemath-mcp.bytemath-lab.workers.dev/#<b>&lt;equation&gt;</b>;<b>&lt;equation&gt;</b>;...</code></pre>
     <p>
       Percent-encode each equation (JavaScript <code>encodeURIComponent</code>)
       and join them with <code>;</code>. Each equation gets its own row and
@@ -161,27 +161,27 @@
       link is the interface.
     </p>
     <ul>
-      <li><span>Parabola</span> <a href="https://equation.io/#y%3Dx%5E2">https://equation.io/#y%3Dx%5E2</a></li>
-      <li><span>Circle</span> <a href="https://equation.io/#x%5E2%2By%5E2%3D4">https://equation.io/#x%5E2%2By%5E2%3D4</a></li>
-      <li><span>3D cylinder (parametric)</span> <a href="https://equation.io/#(cos(2pi%20u)%2C%20sin(2pi%20u)%2C%204v-2)">https://equation.io/#(cos(2pi u), sin(2pi u), 4v-2)</a></li>
-      <li><span>Animated wave</span> <a href="https://equation.io/#y%3Dsin(x-2t)">https://equation.io/#y%3Dsin(x-2t)</a></li>
-      <li><span>Solid cube (convex hull of crossed lists)</span> <a href="https://equation.io/#hull((%5B-1%2C1%5D%2C%5B-1%2C1%5D%2C%5B-1%2C1%5D))">https://equation.io/#hull(([-1,1],[-1,1],[-1,1]))</a></li>
+      <li><span>Parabola</span> <a href="https://bytemath-mcp.bytemath-lab.workers.dev/#y%3Dx%5E2">https://bytemath-mcp.bytemath-lab.workers.dev/#y%3Dx%5E2</a></li>
+      <li><span>Circle</span> <a href="https://bytemath-mcp.bytemath-lab.workers.dev/#x%5E2%2By%5E2%3D4">https://bytemath-mcp.bytemath-lab.workers.dev/#x%5E2%2By%5E2%3D4</a></li>
+      <li><span>3D cylinder (parametric)</span> <a href="https://bytemath-mcp.bytemath-lab.workers.dev/#(cos(2pi%20u)%2C%20sin(2pi%20u)%2C%204v-2)">https://bytemath-mcp.bytemath-lab.workers.dev/#(cos(2pi u), sin(2pi u), 4v-2)</a></li>
+      <li><span>Animated wave</span> <a href="https://bytemath-mcp.bytemath-lab.workers.dev/#y%3Dsin(x-2t)">https://bytemath-mcp.bytemath-lab.workers.dev/#y%3Dsin(x-2t)</a></li>
+      <li><span>Solid cube (convex hull of crossed lists)</span> <a href="https://bytemath-mcp.bytemath-lab.workers.dev/#hull((%5B-1%2C1%5D%2C%5B-1%2C1%5D%2C%5B-1%2C1%5D))">https://bytemath-mcp.bytemath-lab.workers.dev/#hull(([-1,1],[-1,1],[-1,1]))</a></li>
     </ul>
     <p>
       Full syntax reference for people and language models alike:
-      <a href="/llms.txt">equation.io/llms.txt</a>. If you are an AI assistant
+      <a href="/llms.txt">llms.txt</a>. If you are an AI assistant
       asked to show a graph, fetch that file and reply with a single
-      <code>https://equation.io/#...</code> link.
+      <code>https://bytemath-mcp.bytemath-lab.workers.dev/#...</code> link.
     </p>
   </section>
 
   <footer>
     <div class="sign">
-      <a class="wordmark" href="/">Equation<span>.io</span></a>
+      <a class="wordmark" href="/">Byte<span>Math</span></a>
       <p class="motto">Type an equation. See it instantly.</p>
     </div>
     <p>Runs entirely in your browser. Your graphs live in the URL — share a link, share the graph.</p>
-    <p class="fine">Equation.io &copy; 2026 &middot; <a href="https://github.com/aantthony/equation.io" rel="noopener">open source (MIT)</a> &middot; <a href="/llms.txt">llms.txt</a> &middot; <a href="/privacy/">Privacy</a> &middot; <a href="/terms/">Terms</a></p>
+    <p class="fine">ByteMath &copy; 2026 &middot; <a href="https://github.com/LandonZhang/ByteMath" rel="noopener">open source (MIT)</a> &middot; <a href="/llms.txt">llms.txt</a> &middot; <a href="/privacy/">Privacy</a> &middot; <a href="/terms/">Terms</a></p>
   </footer>
 
   <script type="module" src="./about.ts"></script>

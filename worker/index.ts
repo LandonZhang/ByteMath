@@ -17,7 +17,7 @@ const escapeAttr = (s: string) =>
  * runtime (HTMLRewriter is a runtime global).
  */
 export function shareMeta(equations: string[], payload: string, origin: string): { title: string; meta: string[][] } {
-  const title = `${equations[0]}${equations.length > 1 ? ' …' : ''} — equation.io`;
+  const title = `${equations[0]}${equations.length > 1 ? ' …' : ''} — ByteMath`;
   const description =
     equations.length > 1
       ? `Interactive graph of ${equations.length} equations: ${equations.join('; ')}`

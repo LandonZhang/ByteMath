@@ -91,7 +91,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   let pendingEditorEvents: Array<() => void> | undefined = [];
   let editorFailed = false;
   const app = new App(
-    { name: 'equation.io', version: '1.0.0' },
+    { name: 'ByteMath', version: '1.0.0' },
     { availableDisplayModes: ['inline', 'fullscreen'] },
     { autoResize: false },
   );

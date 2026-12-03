@@ -15,7 +15,7 @@ export const GRAPH_UI_MIME = 'text/html;profile=mcp-app';
 export const graphResource = {
   uri: GRAPH_UI_URI,
   name: 'graph',
-  title: 'Interactive equation.io graph',
+  title: 'Interactive ByteMath graph',
   mimeType: GRAPH_UI_MIME,
 };
 
@@ -39,7 +39,7 @@ export function graphResourceContents(html: string, origin: string, uri = GRAPH_
       // without imposing a ChatGPT domain format on Claude's sandbox.
       ...(!inline && { 'openai/widgetDomain': origin }),
       'openai/widgetDescription':
-        'Interactive 2D and 3D graph with editable equations, parameter sliders, pan and zoom. Edits update the conversation context. Open in equation.io to share the current graph.',
+        'Interactive 2D and 3D graph with editable equations, parameter sliders, pan and zoom. Edits update the conversation context. Open in ByteMath to share the current graph.',
     },
   };
 }

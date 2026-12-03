@@ -378,7 +378,7 @@ async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<object | nul
       return result({
         protocolVersion: PROTOCOL_VERSIONS.includes(requested ?? '') ? requested : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {}, resources: {} },
-        serverInfo: { name: 'equation', title: 'Equation.io', version: '1.0.1' },
+        serverInfo: { name: 'equation', title: 'ByteMath', version: '1.0.1' },
         instructions:
           'ByteMath interactive 2D/3D graphing server whose graph state lives in its equations list and URL. ' +
           (ctx.previewGraph
@@ -505,11 +505,11 @@ export async function handleMcp(
   if (request.method !== 'POST') {
     // No server-initiated streams (GET) and no sessions to delete.
     return new Response(
-      'Equation.io MCP server\n\n' +
-        'To create and edit graphs with an AI assistant, add https://equation.io/mcp ' +
+      'ByteMath MCP server\n\n' +
+        `To create and edit graphs with an AI assistant, add ${url.origin}/mcp ` +
         'to your MCP client using Streamable HTTP. No API key is required.\n\n' +
-        'For the graphing calculator, visit https://equation.io/\n' +
-        'Expression syntax: https://equation.io/llms.txt\n\n' +
+        `For the graphing calculator, visit ${url.origin}/\n` +
+        `Expression syntax: ${url.origin}/llms.txt\n\n` +
         'MCP requests use HTTP POST. This endpoint does not offer a GET event stream.\n',
       {
         status: 405,

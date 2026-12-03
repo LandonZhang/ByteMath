@@ -1,4 +1,4 @@
-# Equation.io in MCP Apps hosts
+# ByteMath 在 MCP Apps（模型上下文协议应用）宿主中的使用
 
 `show_graph` returns validated equations and share links with an MCP Apps UI
 resource (`ui://equation/graph-v13.html`). The UI reuses the website's editor and

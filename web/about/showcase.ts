@@ -42,7 +42,7 @@ export function hashUrl(eqs: string[]): string {
 /** Full-app screenshot at the top of the page, panel included. */
 export const HERO: ShowcaseItem = {
   slug: 'hero',
-  title: 'Equation.io',
+  title: 'ByteMath',
   blurb: 'Type an equation. See it instantly.',
   eqs: ['x^2 + y^2 = 4', 'y = sin(x - 2t)', '-1 <= y - x/2 < 1'],
   group: 'hero',

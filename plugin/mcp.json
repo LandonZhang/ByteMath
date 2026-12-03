@@ -3,7 +3,7 @@
   "mcpServers": {
     "equation": {
       "type": "streamable-http",
-      "url": "https://equation.io/mcp"
+      "url": "https://bytemath-mcp.bytemath-lab.workers.dev/mcp"
     }
   }
 }

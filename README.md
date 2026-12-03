@@ -1,25 +1,14 @@
-# Equation.io
+# ByteMath
 
-**[equation.io](https://equation.io)** — a graphing calculator with a built-in
+**[ByteMath](https://bytemath-mcp.bytemath-lab.workers.dev)** — a graphing calculator with a built-in
 CAS. Type equations; they compile to GPU shaders and render as 2D curves, 3D
 surfaces, vector fields, ODE phase portraits, probability densities, and more.
 Every graph lives entirely in its URL, so the address bar is the share button.
 
-## The graph.tk story
+## 上游项目与许可证
 
-This is the successor to **graph.tk**, which started in this repository in
-May 2010 as an HTML5-canvas grapher and picked up 400+ stars over the years.
-The site ran on a free `.tk` domain — which turned out to be the fatal flaw:
-the registrar (Freenom) eventually seized the domain to serve ads on it, and
-after Meta sued Freenom the whole `.tk` registry collapsed and the domain
-stopped resolving entirely.
-
-The lesson was learned and the grapher was rebuilt from scratch — new parser,
-new CAS, WebGL rendering instead of canvas — on a domain that's actually owned:
-[equation.io](https://equation.io). The original code is preserved on the
-[`legacy`](../../tree/legacy) branch (tag `graph.tk-final`) under its original
-LGPL-3.0 terms; everything on `main` is a clean-room rewrite, MIT licensed.
-The old UI remains usable at [graph.equation.io](https://graph.equation.io).
+ByteMath 源自 Anthony Foster 的 [Equation.io](https://github.com/aantthony/equation.io)。
+本仓库沿用 [MIT 许可证](LICENSE)。上游早期 `graph.tk` 版本的开发历史和原始许可证请参见上游仓库。
 
 ## Architecture
 
@@ -78,8 +67,12 @@ pnpm web        # dev server (grapher + worker API)
 pnpm test       # vitest
 pnpm typecheck  # lib + web + worker
 pnpm web:build  # build to dist-web/ (client + worker)
-pnpm deploy     # build and deploy to Cloudflare
+pnpm run deploy # build and deploy to Cloudflare
 ```
+
+推送到 `main` 后，GitHub Actions 会先运行 CI（持续集成）检查，再部署到 Cloudflare 的
+`bytemath-mcp` Worker（边缘服务）。部署任务读取 GitHub `production` 环境中的
+`CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`，并在发布后验证网页及 `/api/health`。
 
 ### Traffic and MCP usage
 

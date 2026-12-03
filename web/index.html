@@ -9,15 +9,15 @@
        Safari tabs deliberately ignore these, so ordinary browsing keeps
        pinch-zoom and the accessibility escape hatch. -->
   <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, viewport-fit=cover">
-  <title>Equation.io — free online graphing calculator</title>
-  <meta name="description" content="Free in-browser graphing calculator. Plot implicit equations, inequalities, complex functions and 3D surfaces, compiled to your GPU as you type. Graphs live in the URL — link to https://equation.io/g/<encoded equations> to open any graph directly.">
-  <link rel="canonical" href="https://equation.io/">
+  <title>ByteMath — free online graphing calculator</title>
+  <meta name="description" content="Free in-browser graphing calculator. Plot implicit equations, inequalities, complex functions and 3D surfaces, compiled to your GPU as you type. Graphs live in the URL — link to https://bytemath-mcp.bytemath-lab.workers.dev/g/<encoded equations> to open any graph directly.">
+  <link rel="canonical" href="https://bytemath-mcp.bytemath-lab.workers.dev/">
   <link rel="alternate" type="text/plain" href="/llms.txt" title="LLM instructions">
   <meta property="og:type" content="website">
-  <meta property="og:title" content="Equation.io — free online graphing calculator">
+  <meta property="og:title" content="ByteMath — free online graphing calculator">
   <meta property="og:description" content="Plot implicit equations, inequalities, complex functions and 3D surfaces in your browser. Graphs live in the URL, so every graph is a shareable link.">
-  <meta property="og:url" content="https://equation.io/">
-  <meta property="og:image" content="https://equation.io/shots/hero.png">
+  <meta property="og:url" content="https://bytemath-mcp.bytemath-lab.workers.dev/">
+  <meta property="og:image" content="https://bytemath-mcp.bytemath-lab.workers.dev/shots/hero.png">
   <!-- Installed to the Home Screen the app runs without browser chrome, which is
        the only way viewport-fit=cover above can reach under the status bar and
        home indicator. black-translucent puts the graph behind the status bar;
@@ -26,7 +26,7 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Equation">
+  <meta name="apple-mobile-web-app-title" content="ByteMath">
   <meta name="theme-color" id="theme-color" content="#ffffff">
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -81,7 +81,7 @@
       <div id="panel-links">
         <button type="button" id="try-another" title="Load another featured graph">random</button>
         <button id="open-csv" type="button" title="Plot the columns of a CSV file (you can also drop one anywhere)">+ csv</button>
-        <a href="https://github.com/aantthony/equation.io" title="Source code on GitHub" rel="noopener">github</a>
+        <a href="https://github.com/LandonZhang/ByteMath" title="Source code on GitHub" rel="noopener">github</a>
         <a id="about-link" href="/about/">about</a>
       </div>
     </div>
@@ -91,26 +91,26 @@
        back, or drag to pull it back in. -->
   <button id="panel-chip" type="button" hidden aria-label="Show the equations">y=</button>
   <noscript>
-    <h1>Equation.io — free online graphing calculator</h1>
+    <h1>ByteMath — free online graphing calculator</h1>
     <p>
-      Equation.io plots 2D curves, inequality regions, scalar fields, complex
+      ByteMath plots 2D curves, inequality regions, scalar fields, complex
       functions, 3D surfaces and parametric curves in your browser (WebGL,
       JavaScript required).
     </p>
     <p>
       The entire graph state lives in the URL, so a link can open the
       app with equations already rendered:
-      <code>https://equation.io/g/&lt;equation&gt;;&lt;equation&gt;;...</code> —
+      <code>https://bytemath-mcp.bytemath-lab.workers.dev/g/&lt;equation&gt;;&lt;equation&gt;;...</code> —
       percent-encode each equation (encodeURIComponent, plus parens as %28
       %29), join with <code>;</code>. Examples: a parabola is
-      https://equation.io/g/y%20%3D%20x%5E2 and a 3D cylinder is
-      https://equation.io/g/%28cos%282pi%20u%29%2C%20sin%282pi%20u%29%2C%204v-2%29
+      https://bytemath-mcp.bytemath-lab.workers.dev/g/y%20%3D%20x%5E2 and a 3D cylinder is
+      https://bytemath-mcp.bytemath-lab.workers.dev/g/%28cos%282pi%20u%29%2C%20sin%282pi%20u%29%2C%204v-2%29
     </p>
     <p>
       Full expression syntax and deep-link reference for AI assistants:
-      <a href="/llms.txt">https://equation.io/llms.txt</a>. To show a user a
-      graph, reply with a single https://equation.io/g/... link. Feature
-      gallery: <a href="/about/">https://equation.io/about/</a>
+      <a href="/llms.txt">https://bytemath-mcp.bytemath-lab.workers.dev/llms.txt</a>. To show a user a
+      graph, reply with a single https://bytemath-mcp.bytemath-lab.workers.dev/g/... link. Feature
+      gallery: <a href="/about/">https://bytemath-mcp.bytemath-lab.workers.dev/about/</a>
     </p>
   </noscript>
   <script type="module" src="/main.ts"></script>

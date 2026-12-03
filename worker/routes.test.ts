@@ -4,7 +4,7 @@ import { APP_CSP, GRAPH_CSP } from '../lib/csp.ts';
 import { decodePayload, encodePayload } from '../lib/link.ts';
 import worker, { shareMeta } from './index.ts';
 
-const APP = '<!doctype html><html><head><title>Equation.io</title></head><body></body></html>';
+const APP = '<!doctype html><html><head><title>ByteMath</title></head><body></body></html>';
 function html(body: string): Response {
   const headers = new Headers({ 'content-type': 'text/html' });
   // Asset fetches inherit the catch-all _headers policy.
@@ -51,8 +51,8 @@ describe('share meta tags', () => {
   });
 
   it('titles the card with the first equation', () => {
-    expect(shareMeta(['y = sin(x)'], 'p', 'https://equation.io').title).toBe('y = sin(x) — equation.io');
-    expect(shareMeta(['y = x', 'y = 2x'], 'p', 'https://equation.io').title).toBe('y = x … — equation.io');
+    expect(shareMeta(['y = sin(x)'], 'p', 'https://equation.io').title).toBe('y = sin(x) — ByteMath');
+    expect(shareMeta(['y = x', 'y = 2x'], 'p', 'https://equation.io').title).toBe('y = x … — ByteMath');
   });
 });
 
