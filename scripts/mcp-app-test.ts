@@ -187,6 +187,7 @@ try {
           state.sendInput({ equations: ['a = 2', 'y = a sin('] }, true);
         if (message.method === 'ui/notifications/size-changed') frame.style.height = `${message.params.height}px`;
         if (message.method === 'ui/request-display-mode') response = { mode: state.forcedMode ?? message.params.mode };
+        if (message.method === 'ui/open-link') response = state.rejectOpenLink ? { isError: true } : {};
         if (message.method === 'ui/download-file') {
           if (state.rejectDownload) response = { isError: true };
           else {
@@ -228,6 +229,7 @@ try {
   );
   assert.equal(await frame.locator('#app-status').textContent(), 'Drawing graph…');
   assert.ok(await frame.locator('#app-reset').isHidden(), 'Reset waits for a confirmed graph');
+  assert.ok(await frame.locator('#app-open-browser').isHidden(), '浏览器打开按钮等待已确认的图表');
   assert.ok(await frame.locator('#app-attach-graph').isHidden(), '图像附件等待已确认的图表');
   assert.ok(await frame.locator('#app-save-graph').isHidden(), '保存图片等待已确认的图表');
   await page.evaluate(() => (window as any).sendInput({ equations: ['a = 2', 'y = a sin(x)'] }));
@@ -300,6 +302,47 @@ try {
     'Replayed input preserves the editor',
   );
   assert.ok((await frame.locator('.eq-line').first().textContent())?.includes('3'), 'Replayed input preserves edits');
+
+  const openBrowser = frame.getByRole('button', { name: '在浏览器中打开' });
+  await openBrowser.waitFor({ state: 'visible' });
+  const openBox = await openBrowser.boundingBox();
+  assert.ok(
+    openBox &&
+      openBox.y >= 30 &&
+      openBox.y <= 50 &&
+      openBox.x + openBox.width <= 900 - 24 &&
+      openBox.x > 800 &&
+      openBox.width <= 36,
+    `浏览器打开纯图标按钮应紧凑位于右上角安全区内: ${JSON.stringify(openBox)}`,
+  );
+  await openBrowser.click();
+  await page.waitForFunction(() => (window as any).messages.some((m: any) => m.method === 'ui/open-link'));
+  const openedUrl = await page.evaluate(
+    () => (window as any).messages.filter((m: any) => m.method === 'ui/open-link').at(-1).params.url,
+  );
+  const decodedOpened = await rpc('tools/call', { name: 'decode_graph_url', arguments: { url: openedUrl } });
+  assert.ok(
+    decodedOpened.structuredContent.equations[0].includes('3'),
+    '浏览器打开链接应包含滑块编辑后的最新表达式',
+  );
+  await page.evaluate(() => ((window as any).rejectOpenLink = true));
+  await frame.evaluate(() => {
+    const win = window as any;
+    win.__origOpen = window.open;
+    window.open = () => null;
+  });
+  await openBrowser.click();
+  await frame.getByText('未能自动打开浏览器，请点击下方链接。').waitFor();
+  assert.ok(await frame.locator('#app-fallback').isVisible(), '无法自动打开时显示备用链接');
+  assert.equal(await frame.locator('#app-fallback').getAttribute('href'), openedUrl);
+  await page.evaluate(() => ((window as any).rejectOpenLink = false));
+  await frame.evaluate(() => {
+    const win = window as any;
+    window.open = win.__origOpen;
+  });
+  await openBrowser.click();
+  await frame.waitForFunction(() => document.getElementById('app-status')?.textContent === '');
+  assert.ok(await frame.locator('#app-fallback').isHidden(), '成功打开后隐藏备用链接');
 
   const attachGraph = frame.getByRole('button', { name: '附上当前图' });
   await attachGraph.click();
@@ -515,6 +558,18 @@ try {
   const rotated3D = await snapshot();
   assert.ok(Math.abs(rotated3D.panels[0].camera.theta) < 0.1);
   assert.deepEqual(rotated3D.panels[0].coordinate_bounds, wide3D.panels[0].coordinate_bounds);
+  assert.ok(
+    await frame.locator('#app-reset').isVisible(),
+    '仅旋转三维视角且无 camera 行时，Reset 按钮也会显示',
+  );
+  await frame.locator('#app-reset').click();
+  await frame.locator('#app-reset').waitFor({ state: 'hidden' });
+  const reset3D = await snapshot();
+  assert.ok(
+    Math.abs(reset3D.panels[0].camera.theta - wide3D.panels[0].camera.theta) < 0.05 &&
+      Math.abs(reset3D.panels[0].camera.radius - wide3D.panels[0].camera.radius) < 0.1,
+    '点击 Reset 应还原默认三维视角',
+  );
 
   const axesRow = 'axes3d(x = -3..2, x_axis = -4..4, z_step = 0.5, plane = off, grid = on)';
   const custom = await rpc('tools/call', {

@@ -34,6 +34,7 @@ export interface GraphEditor {
   setRows(rows: string[]): void;
   onChange(callback: (rows: string[]) => void): void;
   onEdit(callback: () => void): void;
+  onViewportMove?(callback: () => void): void;
   setVisible(visible: boolean): void;
   flush(): void;
   dispose(): void;
@@ -88,6 +89,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   const status = document.getElementById('app-status')!;
   const fallback = document.getElementById('app-fallback') as HTMLAnchorElement | null;
   const open = document.getElementById('app-open') as HTMLAnchorElement;
+  const openBrowser = document.getElementById('app-open-browser') as HTMLButtonElement | null;
   const expand = document.getElementById('app-expand') as HTMLButtonElement;
   const reset = document.getElementById('app-reset') as HTMLButtonElement;
   // 宿主可能继续使用包含旧版工具栏的页面。
@@ -126,6 +128,8 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
   let changingMode = false;
   let attaching = false;
   let saving = false;
+  let opening = false;
+  let viewportDirty = false;
   let attached: GraphAttachment | undefined;
   let attachmentRevision = 0;
   let contextWrites = Promise.resolve();
@@ -159,7 +163,11 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
 
   function syncReset() {
     const original = originalRows();
-    reset.hidden = !original || JSON.stringify(editor.getRows()) === source;
+    reset.hidden = !original || (!viewportDirty && JSON.stringify(editor.getRows()) === source);
+    if (openBrowser) {
+      openBrowser.hidden = !hasResult;
+      openBrowser.disabled = opening;
+    }
     if (attach) {
       attach.hidden = !hasResult;
       attach.disabled = attaching;
@@ -174,6 +182,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
     const rows = originalRows();
     if (closing || !rows) return;
     // Always rebuild so pan, zoom, and the animation clock return with the rows.
+    viewportDirty = false;
     editor.setRows(rows);
     link(rows);
     syncReset();
@@ -251,6 +260,47 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
       if (!closing && hasResult && captureSource === source) status.textContent = '未能附上当前图，请重试。';
     } finally {
       attaching = false;
+      if (!closing) syncReset();
+    }
+  }
+
+  async function openInBrowser() {
+    if (!hasResult || closing || opening) return;
+    opening = true;
+    syncReset();
+    const openSource = source;
+    try {
+      editor.flush();
+      const rows = editor.getRows();
+      link(rows);
+      const url = open.href;
+      let opened = false;
+      if (connected && app.getHostCapabilities()?.openLinks) {
+        try {
+          const { isError } = await app.openLink({ url });
+          opened = !isError;
+        } catch {
+          opened = false;
+        }
+      }
+      if (!opened && !closing) {
+        try {
+          opened = window.open(url, '_blank', 'noopener,noreferrer') !== null;
+        } catch {
+          opened = false;
+        }
+      }
+      if (!closing && source === openSource) {
+        if (opened) {
+          status.textContent = '';
+          if (fallback) fallback.hidden = true;
+        } else {
+          status.textContent = '未能自动打开浏览器，请点击下方链接。';
+          if (fallback) fallback.hidden = false;
+        }
+      }
+    } finally {
+      opening = false;
       if (!closing) syncReset();
     }
   }
@@ -351,7 +401,10 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
     return strings(args?.equations) ? args.equations.map(row => row.trim()).filter(Boolean) : undefined;
   }
   function showRows(rows: string[]) {
-    if (JSON.stringify(editor.getRows()) !== JSON.stringify(rows)) editor.setRows(rows);
+    if (JSON.stringify(editor.getRows()) !== JSON.stringify(rows)) {
+      viewportDirty = false;
+      editor.setRows(rows);
+    }
     link(rows);
   }
   function withEditor(consume: () => void, args?: unknown) {
@@ -457,6 +510,7 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
     });
 
   reset.addEventListener('click', resetGraph, { signal: events.signal });
+  openBrowser?.addEventListener('click', () => void openInBrowser(), { signal: events.signal });
   attach?.addEventListener('click', () => void attachCurrentGraph(), { signal: events.signal });
   save?.addEventListener('click', () => void saveCurrentGraph(), { signal: events.signal });
   async function requestMode(mode: 'inline' | 'fullscreen') {
@@ -524,6 +578,11 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
     }
     editor.onEdit(() => {
       if (!closing) syncReset();
+    });
+    editor.onViewportMove?.(() => {
+      if (closing) return;
+      viewportDirty = true;
+      syncReset();
     });
     editor.onChange(rows => {
       if (!closing) void publish(rows);

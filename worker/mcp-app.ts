@@ -1,5 +1,5 @@
 /** Version this URI when the embedded UI contract changes; hosts cache it. */
-export const GRAPH_UI_URI = 'ui://equation/graph-v9.html';
+export const GRAPH_UI_URI = 'ui://equation/graph-v10.html';
 export const LEGACY_GRAPH_UI_URIS = [
   'ui://equation/graph-v2.html',
   'ui://equation/graph-v3.html',
@@ -8,6 +8,7 @@ export const LEGACY_GRAPH_UI_URIS = [
   'ui://equation/graph-v6.html',
   'ui://equation/graph-v7.html',
   'ui://equation/graph-v8.html',
+  'ui://equation/graph-v9.html',
 ];
 export const GRAPH_UI_MIME = 'text/html;profile=mcp-app';
 export const graphResource = {

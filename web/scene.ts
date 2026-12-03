@@ -447,6 +447,7 @@ const movedPanels = new Set<Panel>();
 /** Panel p just moved (the current one, for a gesture): carry its shared
  *  axes to the panels sharing them, and write the rows back shortly. */
 export function scheduleViewportWriteback(undo = true, p: Panel = app.cur) {
+  app.graphViewportMoved?.();
   movedPanels.add(p);
   for (const q of syncLinks(p)) movedPanels.add(q);
   viewportWriteUndo ||= undo;

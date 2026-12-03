@@ -5,6 +5,43 @@ html[data-mcp-app] {
   --safe-area-left: max(env(safe-area-inset-left), var(--host-safe-left, 0px));
   --panel-bottom-inset: var(--safe-area-bottom);
 }
+/* 右上角悬浮纯图标按钮：在外部浏览器打开当前图表，避让宿主安全区域且尽量不遮挡画布。 */
+#app-open-browser {
+  position: fixed;
+  top: calc(12px + var(--safe-area-top));
+  right: calc(12px + var(--safe-area-right));
+  z-index: 20;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  border-radius: 7px;
+  box-shadow: 0 2px 8px var(--panel-shadow);
+  color: var(--text);
+  cursor: pointer;
+}
+#app-open-browser:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+html[data-theme='dark'] #app-open-browser:hover:not(:disabled) {
+  filter: brightness(1.14);
+}
+#app-open-browser:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+#app-open-browser svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+#app-open-browser[hidden] {
+  display: none;
+}
 /* Controls float over the graph's bottom edge rather than taking a bar. The
    strip itself lets pointer events through to the graph. */
 #app-toolbar {

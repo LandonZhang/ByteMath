@@ -60,6 +60,7 @@ export function arrowConeInstances(
   pts: Float32Array,
   runs: Array<[number, number]>,
   boxR: number,
+  maxHeight = 0.025 * boxR,
 ): {
   shafts: Float32Array;
   instances: Float32Array;
@@ -67,6 +68,7 @@ export function arrowConeInstances(
 } {
   const shafts = new Float32Array(pts);
   const instances: number[] = [];
+  const cap = Math.min(0.05 * boxR, maxHeight);
   for (const [first, count] of runs) {
     if (count < 2) continue;
     const i0 = (first + count - 2) * 3;
@@ -75,8 +77,8 @@ export function arrowConeInstances(
       dy = pts[i1 + 1] - pts[i0 + 1],
       dz = pts[i1 + 2] - pts[i0 + 2];
     const L = Math.hypot(dx, dy, dz);
-    if (!(L > 1e-12) || !(boxR > 0)) continue;
-    const height = Math.min(0.32 * L, 0.05 * boxR);
+    if (!(L > 1e-12) || !(cap > 0)) continue;
+    const height = Math.min(0.28 * L, cap);
     if (!(height > 0)) continue;
     const inv = 1 / L;
     const ux = dx * inv,
@@ -85,7 +87,7 @@ export function arrowConeInstances(
     shafts[i1] = pts[i1] - ux * height;
     shafts[i1 + 1] = pts[i1 + 1] - uy * height;
     shafts[i1 + 2] = pts[i1 + 2] - uz * height;
-    instances.push(pts[i1], pts[i1 + 1], pts[i1 + 2], ux, uy, uz, height * 0.36, height);
+    instances.push(pts[i1], pts[i1 + 1], pts[i1 + 2], ux, uy, uz, height * 0.3, height);
   }
   return { shafts, instances: new Float32Array(instances), count: instances.length / 8 };
 }

@@ -1595,6 +1595,8 @@ export class Renderer3D {
   private axesProgram: WebGLProgram;
   private axesVao: WebGLVertexArrayObject;
   private axesBuffer: WebGLBuffer;
+  private vectorShaftVao: WebGLVertexArrayObject;
+  private vectorShaftBuffer: WebGLBuffer;
   private axisTicksProgram: WebGLProgram;
   private axisTicksVao: WebGLVertexArrayObject;
   private axisTicksBuffer: WebGLBuffer;
@@ -1745,6 +1747,17 @@ export class Renderer3D {
     gl.bindVertexArray(this.axesVao);
     this.axesBuffer = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.axesBuffer);
+    for (let i = 0; i < 4; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, 12 * i);
+      gl.vertexAttribDivisor(i, 1);
+    }
+    gl.bindVertexArray(null);
+
+    this.vectorShaftVao = gl.createVertexArray()!;
+    this.vectorShaftBuffer = gl.createBuffer()!;
+    gl.bindVertexArray(this.vectorShaftVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.vectorShaftBuffer);
     for (let i = 0; i < 4; i++) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, 12 * i);
@@ -2051,45 +2064,78 @@ export class Renderer3D {
     gl.disable(gl.POLYGON_OFFSET_FILL);
 
     // CPU-sampled parametric curves and points.
+    // 三维向量箭头按屏幕像素约束上限（约 14px），略秀气于坐标轴圆锥（约 19px），避免在大画布下膨胀失调。
+    const vectorArrowMax = Math.min(0.03 * boxR, (14 * cam.radius * dpr) / h);
     gl.bindVertexArray(this.dynVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
     for (const c of scene.curves) {
-      setCommon(this.lineProgram);
-      gl.uniform3f(gl.getUniformLocation(this.lineProgram, 'uColor'), ...c.color);
-      const cones = c.arrow ? arrowConeInstances(c.pts, finiteRuns(c.pts), boxR) : null;
+      const cones = c.arrow ? arrowConeInstances(c.pts, finiteRuns(c.pts), boxR, vectorArrowMax) : null;
       const pts = cones ? cones.shafts : c.pts;
-      gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW);
-      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
-      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uFade'), c.fade ? 1 : 0);
-      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uCount'), pts.length / 3);
-      if (c.fill) {
-        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 0.18);
-        gl.depthMask(false);
-        gl.drawArrays(gl.TRIANGLE_FAN, 0, pts.length / 3 - 1);
-        gl.depthMask(true);
-        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
-      }
       // One strip per finite run: a NaN vertex inside a strip is undefined
       // behaviour in GL, not a pen lift. A lattice of 2-point glyphs packs
       // as LINES so hundreds of arrows are one draw.
       const runs = finiteRuns(pts);
-      const glyphLattice = c.arrow && runs.length > 1 && runs.every(([, n]) => n === 2);
-      if (glyphLattice) {
-        const packed = new Float32Array(runs.length * 6);
-        let o = 0;
+      const thickVectors =
+        c.arrow && !c.fade && !c.fill && runs.length > 0 && runs.length <= 64 && runs.every(([, n]) => n === 2);
+      if (thickVectors) {
+        const shafts: number[] = [];
         for (const [first] of runs) {
           const i = first * 3;
-          packed[o++] = pts[i];
-          packed[o++] = pts[i + 1];
-          packed[o++] = pts[i + 2];
-          packed[o++] = pts[i + 3];
-          packed[o++] = pts[i + 4];
-          packed[o++] = pts[i + 5];
+          shafts.push(
+            pts[i],
+            pts[i + 1],
+            pts[i + 2],
+            pts[i + 3],
+            pts[i + 4],
+            pts[i + 5],
+            ...c.color,
+            0,
+            1.8 * dpr,
+            1,
+          );
         }
-        gl.bufferData(gl.ARRAY_BUFFER, packed, gl.DYNAMIC_DRAW);
-        gl.drawArrays(gl.LINES, 0, runs.length * 2);
+        setCommon(this.axesProgram);
+        gl.uniform1i(gl.getUniformLocation(this.axesProgram, 'uOccluded'), 0);
+        gl.bindVertexArray(this.vectorShaftVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.vectorShaftBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(shafts), gl.DYNAMIC_DRAW);
+        gl.depthMask(false);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, runs.length);
+        gl.depthMask(true);
+        gl.bindVertexArray(this.dynVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.dynBuf);
       } else {
-        for (const [first, count] of runs) gl.drawArrays(gl.LINE_STRIP, first, count);
+        setCommon(this.lineProgram);
+        gl.uniform3f(gl.getUniformLocation(this.lineProgram, 'uColor'), ...c.color);
+        gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW);
+        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uFade'), c.fade ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uCount'), pts.length / 3);
+        if (c.fill) {
+          gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 0.18);
+          gl.depthMask(false);
+          gl.drawArrays(gl.TRIANGLE_FAN, 0, pts.length / 3 - 1);
+          gl.depthMask(true);
+          gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+        }
+        const glyphLattice = c.arrow && runs.length > 1 && runs.every(([, n]) => n === 2);
+        if (glyphLattice) {
+          const packed = new Float32Array(runs.length * 6);
+          let o = 0;
+          for (const [first] of runs) {
+            const i = first * 3;
+            packed[o++] = pts[i];
+            packed[o++] = pts[i + 1];
+            packed[o++] = pts[i + 2];
+            packed[o++] = pts[i + 3];
+            packed[o++] = pts[i + 4];
+            packed[o++] = pts[i + 5];
+          }
+          gl.bufferData(gl.ARRAY_BUFFER, packed, gl.DYNAMIC_DRAW);
+          gl.drawArrays(gl.LINES, 0, runs.length * 2);
+        } else {
+          for (const [first, count] of runs) gl.drawArrays(gl.LINE_STRIP, first, count);
+        }
       }
       if (cones && cones.count) {
         setCommon(this.coneProgram);

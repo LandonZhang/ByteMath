@@ -57,13 +57,23 @@ describe('buildUnitCone', () => {
 describe('arrowConeInstances', () => {
   it('places a cone at the tip and pulls the shaft back to the base', () => {
     const pts = new Float32Array([0, 0, 0, 10, 0, 0]);
-    const { shafts, instances, count } = arrowConeInstances(pts, finiteRuns(pts), 100);
+    const { shafts, instances, count } = arrowConeInstances(pts, finiteRuns(pts), 200);
     expect(count).toBe(1);
     expect([...instances.slice(0, 3)]).toEqual([10, 0, 0]);
     expect(instances[3]).toBeCloseTo(1);
-    expect(instances[7]).toBeCloseTo(3.2);
+    expect(instances[6]).toBeCloseTo(2.8 * 0.3);
+    expect(instances[7]).toBeCloseTo(2.8);
     expect(shafts[0]).toBe(0);
-    expect(shafts[3]).toBeCloseTo(6.8);
+    expect(shafts[3]).toBeCloseTo(7.2);
+  });
+
+  it('respects an explicit screen-scaled maxHeight cap', () => {
+    const pts = new Float32Array([0, 0, 0, 10, 0, 0]);
+    const { shafts, instances, count } = arrowConeInstances(pts, finiteRuns(pts), 100, 0.2);
+    expect(count).toBe(1);
+    expect(instances[7]).toBeCloseTo(0.2);
+    expect(instances[6]).toBeCloseTo(0.06);
+    expect(shafts[3]).toBeCloseTo(9.8);
   });
 
   it('skips a zero-length shaft', () => {

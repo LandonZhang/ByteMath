@@ -3162,6 +3162,9 @@ export function graphEditor(): GraphEditor {
     onEdit: cb => {
       app.graphEdited = cb;
     },
+    onViewportMove: cb => {
+      app.graphViewportMoved = cb;
+    },
     setVisible: setGraphVisible,
     flush: flushViewportWriteback,
     dispose: () => {
@@ -3173,6 +3176,7 @@ export function graphEditor(): GraphEditor {
       cancelRender();
       app.graphChanged = undefined;
       app.graphEdited = undefined;
+      app.graphViewportMoved = undefined;
       if (urlTimer !== null) clearTimeout(urlTimer);
       if (app.viewportWriteTimer !== null) clearTimeout(app.viewportWriteTimer);
       if (noticeTimer !== null) clearTimeout(noticeTimer);

@@ -44,5 +44,6 @@ export const app = {
   viewportWriteTimer: null as ReturnType<typeof setTimeout> | null,
   graphChanged: undefined as ((rows: string[]) => void) | undefined,
   graphEdited: undefined as (() => void) | undefined,
+  graphViewportMoved: undefined as (() => void) | undefined,
   traceWorker: undefined as Worker | undefined,
 };
