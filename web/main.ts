@@ -82,7 +82,7 @@ import { type Classified, valueReadout } from '../lib/plot.ts';
 import { type SpecialPoint, mappedSpecialPoints, specialPoints, curveTracer, fmtTraced } from '../lib/special.ts';
 import { stripNote, keepNote, noteStart, noteColor, splitStatements } from '../lib/statements.ts';
 import { scaleViewAt, clampPhi } from '../lib/view.ts';
-import { bounds3D, insideBox3D } from '../lib/coordinates3d.ts';
+import { bounds3D, insideBox3D, rayPlaneInBox } from '../lib/coordinates3d.ts';
 import { type AxisMap, toWorld } from '../lib/axis-map.ts';
 import {
   type PlaneMap,
@@ -97,7 +97,7 @@ import { shortHash } from '../lib/hash.ts';
 import { lookup as lookupFile, loadRefs, ingest, listFiles, removeFile } from './filestore.ts';
 import { panelIndices } from '../lib/panels.ts';
 import { type View2D, niceSpacing } from './render2d.ts';
-import { type Camera3D, cameraBoxR, cameraMatrices, projectToScreen } from './render3d.ts';
+import { type Camera3D, cameraMatrices, projectToScreen } from './render3d.ts';
 import { assignColors, takesColor } from '../lib/palette.ts';
 import { type SurfaceMap, surfacePoint, surfaceMapping } from '../lib/surface-map.ts';
 import { raySurface, surfacePixel, onSurface } from '../lib/surface-pick.ts';
@@ -2712,6 +2712,7 @@ function surfaceAt(clientX: number, clientY: number) {
   return {
     surface,
     hit: raySurface(surface, eye, dir, visible),
+    visible,
     toCanvas,
     units: (x: number, y: number) => surfacePixel(surface, x, y, toCanvas),
     // Nothing of the surface nearer along the ray to it.
@@ -2736,7 +2737,7 @@ function surfaceAt(clientX: number, clientY: number) {
 function surfaceHover(clientX: number, clientY: number): { hover: Hover; hitT?: number } | null {
   const on = surfaceAt(clientX, clientY);
   if (!on) return null;
-  const { surface, hit, toCanvas, units, seen } = on;
+  const { surface, hit, visible, toCanvas, units, seen } = on;
   const rect = canvas.getBoundingClientRect();
   const mx = clientX - rect.left;
   const my = clientY - rect.top;
@@ -2746,6 +2747,7 @@ function surfaceHover(clientX: number, clientY: number): { hover: Hover; hitT?: 
   };
   const near = (x: number, y: number) => {
     const p = surfacePoint(surface, x, y);
+    if (visible && !visible(p)) return null;
     const at = p.every(isFinite) ? toCanvas(p) : null;
     return at ? { p, at, dist: Math.hypot(at[0] - mx, at[1] - my) } : null;
   };
@@ -2875,26 +2877,20 @@ function pick3DHover(clientX: number, clientY: number): Hover | null {
   }
   if (bestLine) return bestLine;
 
-  const boxR = cameraBoxR(app.camera);
-  const range = app.cur.coordinates3D?.bounds ? bounds3D(app.cur.coordinates3D) : undefined;
+  // 平面渲染始终由 planeSheetFrag 按 bounds3D(coordinates3D)（默认 [-3, 3]^3）裁剪，拾取需保持同一范围。
+  const bounds = bounds3D(app.cur.coordinates3D);
   let bestPlane: Hover | null = null;
   let bestHitT = surf?.hitT ?? Infinity;
   for (const item of app.cur.picks) {
     if (item.kind !== 'plane3d') continue;
-    const [a, b, c, d] = item.coeffs;
-    const den = a * dir[0] + b * dir[1] + c * dir[2];
-    const nLen = Math.hypot(a, b, c);
-    if (!(Math.abs(den) > 1e-12 * nLen)) continue;
-    const t = -(a * eye[0] + b * eye[1] + c * eye[2] + d) / den;
-    if (!(t > 0 && t < bestHitT)) continue;
-    const p = [eye[0] + t * dir[0], eye[1] + t * dir[1], eye[2] + t * dir[2]];
-    if (range ? !insideBox3D(p, range) : Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2])) > boxR) continue;
-    bestHitT = t;
+    const hit = rayPlaneInBox(eye, dir, item.coeffs, bounds);
+    if (!hit || !(hit.t < bestHitT)) continue;
+    bestHitT = hit.t;
     bestPlane = {
-      pt: { x: p[0], y: p[1], lines: ['on plane', ...fmt3(p)] },
+      pt: { x: hit.point[0], y: hit.point[1], lines: ['on plane', ...fmt3(hit.point)] },
       color: cssColor(baseColor(item.eq)),
       panel: app.cur,
-      at: toCanvas(p) ?? [mx, my],
+      at: toCanvas(hit.point) ?? [mx, my],
       eq: item.eq,
     };
   }
