@@ -117,6 +117,7 @@ import EmbeddedTraceWorker from './trace-worker.ts?worker&inline';
 import type { Frame } from './gl.ts';
 import {
   type Overlay2D,
+  type OverlayMark,
   type Cells2D,
   type OverlayBox,
   type Layers2D,
@@ -714,6 +715,42 @@ export function baseColor(eq: Equation): [number, number, number] {
 
 const rowColor = (eq: Equation): [number, number, number] =>
   baseColor(eq).map(c => c + (1 - c) * (eq.familyShade ?? 0)) as [number, number, number];
+const dimColor = (c: [number, number, number]): [number, number, number] => [
+  c[0] + (theme.bg[0] - c[0]) * 0.78,
+  c[1] + (theme.bg[1] - c[1]) * 0.78,
+  c[2] + (theme.bg[2] - c[2]) * 0.78,
+];
+
+/** 判断某行是否会在画布上绘制可见元素（含二维命名点）。 */
+function isSpotlightRow(eq: Equation): boolean {
+  if (eq.error || eq.comment || eq.viewSpec) return false;
+  if (eq.def?.kind === 'const' && app.defs.points.has(eq.def.name)) {
+    const dim = app.defs.pointDims.get(eq.def.name);
+    const p = panels[panelOf(eq)];
+    return dim === 2 && (p?.mode === '2d' || !!(p && panelSurface(p)));
+  }
+  return !!eq.cls && !!eq.cpu && (eq.cpu.type === 'value' ? !!eq.cpu.shade : !['note', 'tuple'].includes(eq.cpu.type));
+}
+
+/** 计算当前需要聚光灯高亮的行 id 集合；导出截图/录屏或无有效焦点时返回 null。 */
+function activeSpotlightIds(): Set<number> | null {
+  if (app.capturing || app.capture?.isRecording()) return null;
+  const sourceId = app.hoverEqId ?? app.focusEqId;
+  if (sourceId === null) return null;
+  const idx = equations.findIndex(e => e.id === sourceId);
+  if (idx < 0) return null;
+  const src = equations[idx];
+  const out = new Set<number>();
+  if (src.comment) {
+    for (let j = idx + 1; j < equations.length && !equations[j].comment; j++) {
+      if (isSpotlightRow(equations[j])) out.add(equations[j].id);
+    }
+  } else if (isSpotlightRow(src)) {
+    out.add(src.id);
+  }
+  return out.size ? out : null;
+}
+
 const liveRow = (eq: Equation) =>
   equations.includes(eq.familyParent ?? eq) &&
   (!eq.familyParent || (!!eq.familyParent.cls && renderMembers(eq.familyParent).includes(eq)));
@@ -1070,6 +1107,7 @@ export function render(time = graphTime()) {
   syncLinks(null);
   const dpr = window.devicePixelRatio || 1;
   const active = equations.filter(e => e.cls && !e.error).flatMap(renderMembers);
+  const spotlight = activeSpotlightIds();
   advanceSpin();
 
   // States carry between frames, so they are integrated up to now before
@@ -1493,6 +1531,24 @@ export function render(time = graphTime()) {
     box: OverlayBox | undefined,
     grabs: Grabbable[],
   ) {
+    panel.picks = [];
+    const picks = panel.picks;
+    const isSpot = (eq: Equation) => spotlight?.has((eq.familyParent ?? eq).id) ?? false;
+    const hasSpot =
+      !!spotlight &&
+      (rows.some(isSpot) ||
+        equations.some(
+          e =>
+            e.def?.kind === 'const' &&
+            !e.error &&
+            app.defs.points.has(e.def.name) &&
+            panelOf(e) === index &&
+            spotlight.has(e.id),
+        ));
+    const dimHere = !!spotlight && hasSpot;
+    const paintColor = (eq: Equation, raw = rowColor(eq)) => (!dimHere || isSpot(eq) ? raw : dimColor(raw));
+    // 非聚光灯行先绘制、目标行后绘制，避免被其他曲线、半透明面或文字遮挡。
+    const orderedRows = dimHere ? [...rows.filter(r => !isSpot(r)), ...rows.filter(isSpot)] : rows;
     if (app.mode === '3d') {
       const scene: Scene3D = { implicits: [], psurfaces: [], curves: [], segments: [], tubes: [], points: [] };
       // A panel drawing its 2D rows on a surface (lib/surface-map.ts): the
@@ -1501,12 +1557,31 @@ export function render(time = graphTime()) {
       if (surface) scene.psurfaces.push({ ...surfaceGLSL(surface), color: surfaceShade() });
       // Carried dots are kept in x and y too, for hover.
       const dots: SurfaceDot[] = [];
-      const carry = (mark: ReturnType<typeof markScene>) => {
+      const carry = (mark: ReturnType<typeof markScene>, eq?: Equation) => {
         for (const { pos, color, label } of scene.points.slice(mark.points))
-          dots.push({ x: pos[0], y: pos[1], color, label });
+          dots.push({ x: pos[0], y: pos[1], color, label, eq: eq && (eq.familyParent ?? eq) });
         carryOntoSurface(scene, mark, surface!, app.camera);
       };
-      for (const eq of rows) {
+      const finish3D = (eq: Equation, sm: ReturnType<typeof markScene>) => {
+        const owner = eq.familyParent ?? eq;
+        const pts = scene.points.slice(sm.points);
+        if (pts.length <= 200) {
+          for (const p of pts) picks.push({ kind: 'point3d', eq: owner, pos: p.pos, label: p.label });
+        }
+        for (const c of scene.curves.slice(sm.curves)) picks.push({ kind: 'line3d', eq: owner, pts: c.pts });
+        for (const t of scene.texts?.slice(sm.texts) ?? [])
+          picks.push({ kind: 'point3d', eq: owner, pos: t.pos, label: t.text });
+        if (!dimHere) return;
+        if (isSpot(eq)) {
+          if (pts.length <= 20) for (const p of pts) p.hot = true;
+          for (const t of scene.texts?.slice(sm.texts) ?? []) t.hot = true;
+        } else {
+          for (const c of scene.curves.slice(sm.curves)) c.alpha = 0.2;
+          for (const s of scene.segments.slice(sm.segments)) s.alpha = 0.2;
+          for (const t of scene.texts?.slice(sm.texts) ?? []) t.alpha = 0.25;
+        }
+      };
+      for (const eq of orderedRows) {
         const on = surface && eq.cls && !eq.cls.needs3D ? surfaceMapping(eq.cls.object) : null;
         if (on === 'paint') {
           let paint = paintOf(eq);
@@ -1516,16 +1591,20 @@ export function render(time = graphTime()) {
               ...paint,
               gain: surfaceFieldGain(surface!, eq.cpu, { ...app.constEnv, ...eq.gpu?.uniforms, t: time }),
             };
+          if (paint?.kind === 'scalar' && dimHere && !isSpot(eq)) {
+            paint = { ...paint, gain: (paint.gain ?? 0.6) * 0.22 };
+          }
           if (paint) {
             const { comps, du, dv, xy } = surfaceGLSL(surface!);
             const { params, uniforms } = shaderBindings(eq.gpu);
-            (scene.paints ??= []).push({ comps, du, dv, xy, paint, color: rowColor(eq), params, uniforms });
+            (scene.paints ??= []).push({ comps, du, dv, xy, paint, color: paintColor(eq), params, uniforms });
           }
           continue;
         }
         if (SKIPPED_IN_3D.has(eq.cpu!.type) && on !== 'carry') continue;
-        const mark = on === 'carry' ? markScene(scene) : null;
-        const color = rowColor(eq);
+        const sm = markScene(scene);
+        const mark = on === 'carry' ? sm : null;
+        const color = paintColor(eq);
         const plot = eq.cpu!;
         const { params, uniforms } = shaderBindings(eq.gpu);
         // A parametric region's own mesh, carried onto the surface whole;
@@ -1553,6 +1632,7 @@ export function render(time = graphTime()) {
           const raised = new Float32Array(pts.length);
           for (let k = 0; k + 2 < pts.length; k += 3) raised.set(lifted([pts[k], pts[k + 1], pts[k + 2]]), k);
           if (raised.length >= 6) scene.curves.push({ pts: raised, color });
+          finish3D(eq, sm);
           continue;
         }
         if (on === 'carry' && plot.type === 'vfield2d') {
@@ -1561,6 +1641,7 @@ export function render(time = graphTime()) {
           const pts = new Float32Array(arrows.length);
           for (let k = 0; k + 2 < arrows.length; k += 3) pts.set(lifted(arrows.slice(k, k + 3)), k);
           if (pts.length) scene.curves.push({ pts, color, arrow: true });
+          finish3D(eq, sm);
           continue;
         }
         switch (plot.type) {
@@ -1570,8 +1651,19 @@ export function render(time = graphTime()) {
           case 'implicit3d': {
             const gpu = gpuFor(eq, 'implicit3d');
             // A plane of projective geometry draws translucent, as a plane.
-            if (gpu.plane) (scene.planes ??= []).push({ coeffs: gpu.plane, color, params, uniforms });
-            else scene.implicits.push({ ...gpu, color, params, uniforms });
+            if (gpu.plane) {
+              (scene.planes ??= []).push({ coeffs: gpu.plane, color, params, uniforms });
+              const obj = eq.cls?.object;
+              if (obj && 'plane' in obj && obj.plane) {
+                try {
+                  const env = { ...app.constEnv, t: time };
+                  const coeffs = obj.plane.map(c => evaluate(c, env)) as [number, number, number, number];
+                  if (coeffs.every(isFinite)) picks.push({ kind: 'plane3d', eq: eq.familyParent ?? eq, coeffs });
+                } catch {
+                  /* skip unevaluable plane pick */
+                }
+              }
+            } else scene.implicits.push({ ...gpu, color, params, uniforms });
             break;
           }
           case 'scalar3d': {
@@ -1800,7 +1892,8 @@ export function render(time = graphTime()) {
             break;
         }
         // What a 2D row placed in the plane z = 0, carried onto the surface.
-        if (mark) carry(mark);
+        if (mark) carry(mark, eq);
+        finish3D(eq, sm);
       }
       // Named points in x and y (`A = (0.5, 1)`) sit on the surface, labelled.
       if (surface)
@@ -1811,8 +1904,14 @@ export function render(time = graphTime()) {
           const [px, py] = [app.constEnv[cx], app.constEnv[cy]];
           if (!isFinite(px) || !isFinite(py)) continue;
           const mark = markScene(scene);
-          scene.points.push({ pos: [px, py, 0], color: baseColor(eq), label: writtenName(eq.def.name), group: eq });
-          carry(mark);
+          scene.points.push({
+            pos: [px, py, 0],
+            color: paintColor(eq, baseColor(eq)),
+            label: writtenName(eq.def.name),
+            group: eq,
+          });
+          carry(mark, eq);
+          finish3D(eq, mark);
           // Dragged along the surface, in x and y (see surfaceAt); not by a
           // slider the surface itself reads, which would move it under the drag.
           const set = defPointWriter(eq, surfaceReads(surface));
@@ -1914,12 +2013,42 @@ export function render(time = graphTime()) {
           });
         }
       };
-      for (const eq of rows) {
-        const color = rowColor(eq);
+      const finish2D = (eq: Equation, om: OverlayMark, color: [number, number, number]) => {
+        const owner = eq.familyParent ?? eq;
+        const pts = extras.points.slice(om.points);
+        if (pts.length <= 200) {
+          for (const p of pts) picks.push({ kind: 'point2d', eq: owner, x: p.x, y: p.y, label: p.label });
+        }
+        for (const l of extras.polylines.slice(om.polylines)) picks.push({ kind: 'line2d', eq: owner, pts: l.pts });
+        for (const t of extras.texts?.slice(om.texts) ?? [])
+          picks.push({ kind: 'point2d', eq: owner, x: t.x, y: t.y, label: t.text });
+        if (!dimHere) return;
+        if (isSpot(eq)) {
+          for (const l of extras.polylines.slice(om.polylines)) l.width = (l.width ?? 2.25) + 1.5;
+          if (pts.length <= 20) {
+            for (const p of pts) {
+              p.hot = true;
+              p.r = (p.r ?? 5) + 1;
+            }
+          }
+          for (const t of extras.texts?.slice(om.texts) ?? []) t.hot = true;
+        } else {
+          for (const l of extras.polylines.slice(om.polylines)) l.alpha = 0.22;
+          for (const p of pts) p.alpha = 0.22;
+          for (const t of extras.texts?.slice(om.texts) ?? []) t.alpha = 0.22;
+          for (const n of extras.nodes?.slice(om.nodes) ?? []) n.alpha = 0.22;
+          for (const b of extras.bars?.slice(om.bars) ?? []) b.color = cssColorA(color, 0.22);
+          for (const c of extras.clouds?.slice(om.clouds) ?? []) c.color = cssColorA(color, 0.22);
+          for (const tg of extras.tags?.slice(om.tags) ?? []) tg.color = cssColorA(color, 0.22);
+        }
+      };
+      for (const eq of orderedRows) {
+        const color = paintColor(eq);
         const css = cssColor(color);
         const plot = eq.cpu!;
         const { params, uniforms } = shaderBindings(eq.gpu);
-        const mark = since(eq);
+        const om = markOverlay(extras);
+        const mark = placed(eq) ? { overlay: om, grabs: grabs.length } : null;
         switch (plot.type) {
           case 'implicit2d':
             layers.curves.push({ ...gpuFor(eq, 'implicit2d'), color, params, uniforms });
@@ -1944,10 +2073,19 @@ export function render(time = graphTime()) {
             layers.projections.push({ ...gpuFor(eq, 'projected2d'), color, params, uniforms });
             break;
           case 'pregion':
-            (extras.regions ??= []).push({ tris: sampleRegion(eq, plot.comps), fill: cssColorA(color, 0.22) });
+            (extras.regions ??= []).push({
+              tris: sampleRegion(eq, plot.comps),
+              fill: cssColorA(color, dimHere && !isSpot(eq) ? 0.05 : 0.22),
+            });
             break;
           case 'scalar2d': {
-            layers.scalars.push({ ...gpuFor(eq, 'scalar2d'), color, params, uniforms });
+            layers.scalars.push({
+              ...gpuFor(eq, 'scalar2d'),
+              color,
+              params,
+              uniforms,
+              ...(dimHere && !isSpot(eq) ? { gain: 0.6 * 0.22 } : {}),
+            });
             break;
           }
           case 'complex2d':
@@ -2308,7 +2446,7 @@ export function render(time = graphTime()) {
                 pts: fill,
                 color: cssColor(tint),
                 closed: true,
-                fill: cssColorA(tint, 0.16),
+                fill: cssColorA(tint, dimHere && !isSpot(eq) ? 0.05 : 0.16),
                 noStroke: true,
               });
               extras.polylines.push({ pts: stroke, color: cssColor(tint) });
@@ -2346,7 +2484,12 @@ export function render(time = graphTime()) {
               const hi = plot.shade.hi ? evaluate(plot.shade.hi, env) : undefined;
               const poly = shadePolygon(c, lo, hi);
               if (poly) {
-                extras.polylines.push({ pts: poly, color: css, closed: true, fill: cssColorA(color, 0.16) });
+                extras.polylines.push({
+                  pts: poly,
+                  color: css,
+                  closed: true,
+                  fill: cssColorA(color, dimHere && !isSpot(eq) ? 0.05 : 0.16),
+                });
               }
             } catch {
               /* not evaluable this frame */
@@ -2394,6 +2537,7 @@ export function render(time = graphTime()) {
             break;
         }
         carry(mark);
+        finish2D(eq, om, color);
       }
       // Named points (`A = (0, 0)` rows) draw labeled with their name, in the
       // panel their row is in; rows whose components are plain numbers or
@@ -2406,17 +2550,20 @@ export function render(time = graphTime()) {
         const py = app.constEnv[cy];
         if (!isFinite(px) || !isFinite(py)) continue;
         const key = `def${eq.id}`;
-        const mark = maps ? { overlay: markOverlay(extras), grabs: grabs.length } : null;
+        const om = markOverlay(extras);
+        const mark = maps ? { overlay: om, grabs: grabs.length } : null;
+        const ptColor = paintColor(eq, baseColor(eq));
         extras.points.push({
           x: px,
           y: py,
-          color: cssColor(baseColor(eq)),
+          color: cssColor(ptColor),
           hot: app.hotPoint === key,
           label: writtenName(eq.def.name),
         });
         const set = defPointWriter(eq);
         if (set) grabs.push({ key, x: px, y: py, edits: true, set });
         carry(mark);
+        finish2D(eq, om, ptColor);
       }
       // A seed is one grabbable point however many fields trace a curve from it.
       if (layers.vfields.length) {

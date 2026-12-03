@@ -32,6 +32,14 @@ export const app = {
   gridFieldPanels: new Map<string, number>(),
   /** Key of the point under the pointer, drawn with a ring. */
   hotPoint: null as string | null,
+  /** 左侧列表当前鼠标悬停的表达式行 id（仅瞬态展示，不入历史或 URL）。 */
+  hoverEqId: null as number | null,
+  /** 左侧编辑器当前输入光标所在的行 id（失焦时清空）。 */
+  focusEqId: null as number | null,
+  /** 右侧画布当前悬停命中的表达式行 id（用于反向高亮左侧列表）。 */
+  canvasHoverEqId: null as number | null,
+  /** 截图或录屏渲染期间置为 true，避免导出结果带入瞬态聚光灯。 */
+  capturing: false,
   activePanel: undefined as unknown as Panel,
   cur: undefined as unknown as Panel,
   view: undefined as unknown as View2D,

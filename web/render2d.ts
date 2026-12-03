@@ -1545,7 +1545,16 @@ export interface Overlay2D {
    *  bare: no outline — in a dense scatter the outlines of later dots paint
    *  over the fill of earlier ones, turning the whole trace the outline
    *  colour. */
-  points: Array<{ x: number; y: number; color: string; hot?: boolean; label?: string; r?: number; bare?: boolean }>;
+  points: Array<{
+    x: number;
+    y: number;
+    color: string;
+    hot?: boolean;
+    label?: string;
+    r?: number;
+    bare?: boolean;
+    alpha?: number;
+  }>;
   /** Bulk scatters backed by typed arrays (CSV columns): drawn as plain
    *  squares under everything else, since at these counts a dot is a pixel. */
   clouds?: Array<{ xs: Float64Array; ys: Float64Array; color: string; r?: number }>;
@@ -1561,6 +1570,7 @@ export interface Overlay2D {
     width?: number;
     arrow?: boolean;
     noStroke?: boolean;
+    alpha?: number;
   }>;
   /** Filled parametric regions: triangles [x0, y0, x1, y1, x2, y2, …], all
    *  counter-clockwise (lib/path.ts regionSampler), filled as one path by the
@@ -1570,10 +1580,10 @@ export interface Overlay2D {
    *  bottom or top edge), halfWidth in math units (histograms). */
   bars?: Array<{ x: number; y: number; halfWidth: number; color: string; base?: number }>;
   /** `label(point, "text")` rows: text beside a math point, drawn above everything. */
-  texts?: Array<{ x: number; y: number; text: string; color: string }>;
+  texts?: Array<{ x: number; y: number; text: string; color: string; hot?: boolean; alpha?: number }>;
   /** A graph's vertices (lib/graph.ts): a ring of GRAPH_NODE_PX with the
    *  vertex's value in it, filled in its colour when marked (`mark(v)`). */
-  nodes?: Array<{ x: number; y: number; text: string; color: string; mark?: boolean }>;
+  nodes?: Array<{ x: number; y: number; text: string; color: string; mark?: boolean; alpha?: number }>;
   /** Small text centred on a math point, haloed: a graph edge's labels. */
   tags?: Array<{ x: number; y: number; text: string; color: string }>;
 }
@@ -1586,6 +1596,8 @@ export interface OverlayMark {
   regions: number;
   texts: number;
   bars: number;
+  nodes: number;
+  tags: number;
 }
 
 export function markOverlay(o: Overlay2D): OverlayMark {
@@ -1596,6 +1608,8 @@ export function markOverlay(o: Overlay2D): OverlayMark {
     regions: o.regions?.length ?? 0,
     texts: o.texts?.length ?? 0,
     bars: o.bars?.length ?? 0,
+    nodes: o.nodes?.length ?? 0,
+    tags: o.tags?.length ?? 0,
   };
 }
 
@@ -1850,15 +1864,50 @@ export function beginOverlay(ctx: CanvasRenderingContext2D, dpr: number, box?: O
 
 /** A label's text beside its anchor, haloed in the page background so it
  *  stays legible across curves and gridlines. Shared with the 3D overlay. */
-export function drawTextLabel(ctx: CanvasRenderingContext2D, text: string, sx: number, sy: number, color: string) {
+export function drawTextLabel(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  sx: number,
+  sy: number,
+  color: string,
+  hot = false,
+  alpha = 1,
+) {
   ctx.save();
-  ctx.font = '600 13px ui-sans-serif, system-ui';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = 4;
-  ctx.strokeStyle = `rgb(${theme.bg.map(c => Math.round(c * 255)).join(',')})`;
-  ctx.strokeText(text, sx + 8, sy - 8);
-  ctx.fillStyle = color;
-  ctx.fillText(text, sx + 8, sy - 8);
+  if (alpha < 1) ctx.globalAlpha = alpha;
+  ctx.font = hot ? '700 13px ui-sans-serif, system-ui' : '600 13px ui-sans-serif, system-ui';
+  const bg = `rgb(${theme.bg.map(c => Math.round(c * 255)).join(',')})`;
+  if (hot) {
+    // 聚光灯高亮标签：在锚点补画圆点并给文本加高亮胶囊底框，便于识别所属位置。
+    ctx.beginPath();
+    ctx.arc(sx, sy, 3.5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = theme.pointOutline;
+    ctx.stroke();
+
+    const w = ctx.measureText(text).width;
+    const px = sx + 6;
+    const py = sy - 23;
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(px - 4, py, w + 12, 19, 4);
+    else ctx.rect(px - 4, py, w + 12, 19);
+    ctx.fillStyle = `rgba(${theme.bg.map(c => Math.round(c * 255)).join(',')}, 0.92)`;
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillText(text, sx + 8, sy - 9);
+  } else {
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = bg;
+    ctx.strokeText(text, sx + 8, sy - 8);
+    ctx.fillStyle = color;
+    ctx.fillText(text, sx + 8, sy - 8);
+  }
   ctx.restore();
 }
 
@@ -1984,6 +2033,7 @@ export function drawLabels2D(
       ctx.fill(path, 'nonzero');
     }
     for (const line of extras.polylines) {
+      ctx.globalAlpha = line.alpha ?? 1;
       ctx.strokeStyle = line.color;
       ctx.lineWidth = line.width ?? 2.25;
       ctx.lineJoin = 'round';
@@ -2037,6 +2087,7 @@ export function drawLabels2D(
       const sx = toScreenX(pt.x);
       const sy = toScreenY(pt.y);
       if (!isFinite(sx) || !isFinite(sy)) continue;
+      ctx.globalAlpha = pt.alpha ?? 1;
       if (pt.hot) {
         // A ring, not a wash: a translucent disc in the point's own color
         // disappears into a field drawn in that same color.
@@ -2066,6 +2117,7 @@ export function drawLabels2D(
         ctx.font = '11px ui-sans-serif, system-ui';
       }
     }
+    ctx.globalAlpha = 1;
   }
   if (extras?.nodes?.length || extras?.tags?.length) {
     ctx.save();
@@ -2089,6 +2141,7 @@ export function drawLabels2D(
       const sx = toScreenX(node.x),
         sy = toScreenY(node.y);
       if (!isFinite(sx) || !isFinite(sy)) continue;
+      ctx.globalAlpha = node.alpha ?? 1;
       ctx.beginPath();
       ctx.arc(sx, sy, GRAPH_NODE_PX, 0, Math.PI * 2);
       ctx.fillStyle = node.mark ? node.color : bg;
@@ -2104,7 +2157,8 @@ export function drawLabels2D(
   for (const label of extras?.texts ?? []) {
     const sx = toScreenX(label.x);
     const sy = toScreenY(label.y);
-    if (isFinite(sx) && isFinite(sy)) drawTextLabel(ctx, label.text, sx, sy, label.color);
+    if (isFinite(sx) && isFinite(sy))
+      drawTextLabel(ctx, label.text, sx, sy, label.color, !!label.hot, label.alpha ?? 1);
   }
   ctx.restore();
 }

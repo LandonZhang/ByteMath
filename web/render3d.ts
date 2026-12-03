@@ -1267,10 +1267,11 @@ export interface Scene3D {
     /** Closed, with its first vertex repeated last: fill it as a fan. */
     fill?: boolean;
     fade?: boolean;
+    alpha?: number;
   }>;
   /** Disconnected segments (comb teeth, hull edges), drawn as vertex pairs.
    * Retained arrays are immutable and can keep their GPU buffers. */
-  segments: Array<{ pts: Float32Array; color: [number, number, number]; retained?: boolean }>;
+  segments: Array<{ pts: Float32Array; color: [number, number, number]; retained?: boolean; alpha?: number }>;
   /** Indexed position+normal meshes (curve tubes, hull solids) with material UVs. */
   tubes: Array<{
     positions: Float32Array;
@@ -1286,7 +1287,13 @@ export interface Scene3D {
   }>;
   /** Dots. `group` is the row a point came from: consecutive points of one
    *  group (and colour) are a cloud, sized and faded together. */
-  points: Array<{ pos: [number, number, number]; color: [number, number, number]; label?: string; group?: unknown }>;
+  points: Array<{
+    pos: [number, number, number];
+    color: [number, number, number];
+    label?: string;
+    group?: unknown;
+    hot?: boolean;
+  }>;
   /** Planes a x + b y + c z + d = 0, the GLSL of [a, b, c, d]: drawn
    *  translucent over everything opaque, outlined where they meet the box. */
   planes?: Array<{
@@ -1296,7 +1303,13 @@ export interface Scene3D {
     uniforms?: Record<string, number>;
   }>;
   /** `label(point, "text")` rows: text only, no point sprite. */
-  texts?: Array<{ pos: [number, number, number]; text: string; color: [number, number, number] }>;
+  texts?: Array<{
+    pos: [number, number, number];
+    text: string;
+    color: [number, number, number];
+    hot?: boolean;
+    alpha?: number;
+  }>;
   /** Fields in space, drawn as clouds (see volumeFrag); `scale` is the size
    *  of the field that draws densest, for the box of half-width r at center. */
   volumes?: Array<{
@@ -1772,16 +1785,17 @@ export class Renderer3D {
       gl.uniform3f(gl.getUniformLocation(this.lineProgram, 'uColor'), ...c.color);
       const cones = c.arrow ? arrowConeInstances(c.pts, finiteRuns(c.pts), boxR) : null;
       const pts = cones ? cones.shafts : c.pts;
+      const alpha = c.alpha ?? 1;
       gl.bufferData(gl.ARRAY_BUFFER, pts, gl.DYNAMIC_DRAW);
-      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), alpha);
       gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uFade'), c.fade ? 1 : 0);
       gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uCount'), pts.length / 3);
       if (c.fill) {
-        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 0.18);
+        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 0.18 * alpha);
         gl.depthMask(false);
         gl.drawArrays(gl.TRIANGLE_FAN, 0, pts.length / 3 - 1);
         gl.depthMask(true);
-        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+        gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), alpha);
       }
       // One strip per finite run: a NaN vertex inside a strip is undefined
       // behaviour in GL, not a pen lift. A lattice of 2-point glyphs packs
@@ -1819,7 +1833,7 @@ export class Renderer3D {
     }
     for (const s of scene.segments) {
       setCommon(this.lineProgram);
-      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), 1);
+      gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uAlpha'), s.alpha ?? 1);
       gl.uniform1f(gl.getUniformLocation(this.lineProgram, 'uFade'), 0);
       gl.uniform3f(gl.getUniformLocation(this.lineProgram, 'uColor'), ...s.color);
       if (s.retained) this.geometry.bind(s.pts, [{ data: s.pts, size: 3 }]);
@@ -2219,21 +2233,36 @@ export function drawLabels3D(
     ['y', [0, boxR * 1.04, 0], '#4a4'],
     ['z', [0, 0, boxR * 1.04], '#46a'],
   ];
-  const labels: Array<[string, number[], string, boolean?]> = [
+  for (const p of points) {
+    if (!p.hot) continue;
+    const at = projectToScreen(vp, p.pos, w, h);
+    if (!at) continue;
+    const css = `rgb(${p.color.map(c => Math.round(c * 255)).join(',')})`;
+    ctx.beginPath();
+    ctx.arc(at[0], at[1], 10, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = theme.pointOutline;
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = css;
+    ctx.stroke();
+  }
+  const labels: Array<[string, number[], string, boolean?, boolean?]> = [
     ...(axes ? axisLabels : []),
     ...points
       .filter(p => p.label)
       .map(
         p =>
-          [p.label!, p.pos, `rgb(${p.color.map(c => Math.round(c * 255)).join(',')})`, true] as [
+          [p.label!, p.pos, `rgb(${p.color.map(c => Math.round(c * 255)).join(',')})`, true, !!p.hot] as [
             string,
             number[],
             string,
             boolean,
+            boolean,
           ],
       ),
   ];
-  for (const [text, p, color, dot] of labels) {
+  for (const [text, p, color, dot, hot] of labels) {
     const at = projectToScreen(vp, p, w, h);
     if (!at) continue;
     // Clear of the dot, which grows nearer the eye (see POINT_VERT): 7px
@@ -2243,14 +2272,26 @@ export function drawLabels3D(
       const depth = viewDepth(vp, p);
       off = 7 * Math.min(Math.max(cam.radius / depth, 0.6), POINT_MAX_PX / POINT_PX);
     }
-    ctx.fillStyle = color;
-    ctx.fillText(text, at[0] + off, at[1] - off);
+    if (hot) {
+      ctx.save();
+      ctx.font = 'bold 13px ui-sans-serif, system-ui';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = `rgb(${theme.bg.map(c => Math.round(c * 255)).join(',')})`;
+      ctx.strokeText(text, at[0] + off, at[1] - off);
+      ctx.fillStyle = color;
+      ctx.fillText(text, at[0] + off, at[1] - off);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = color;
+      ctx.fillText(text, at[0] + off, at[1] - off);
+    }
   }
-  for (const { pos, text, color } of texts) {
+  for (const { pos, text, color, hot, alpha } of texts) {
     const at = projectToScreen(vp, pos, w, h);
     if (!at) continue;
     const css = `rgb(${color.map(c => Math.round(c * 255)).join(',')})`;
-    drawTextLabel(ctx, text, at[0], at[1], css);
+    drawTextLabel(ctx, text, at[0], at[1], css, !!hot, alpha ?? 1);
   }
   ctx.restore();
 }
