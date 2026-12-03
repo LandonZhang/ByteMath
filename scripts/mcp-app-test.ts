@@ -326,10 +326,7 @@ try {
   );
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), openedUrl, '剪贴板和浏览器收到同一链接');
   const decodedOpened = await rpc('tools/call', { name: 'decode_graph_url', arguments: { url: openedUrl } });
-  assert.ok(
-    decodedOpened.structuredContent.equations[0].includes('3'),
-    '浏览器打开链接应包含滑块编辑后的最新表达式',
-  );
+  assert.ok(decodedOpened.structuredContent.equations[0].includes('3'), '浏览器打开链接应包含滑块编辑后的最新表达式');
   await page.evaluate(() => ((window as any).rejectOpenLink = true));
   await frame.evaluate(() => {
     const win = window as any;
@@ -573,10 +570,7 @@ try {
   const rotated3D = await snapshot();
   assert.ok(Math.abs(rotated3D.panels[0].camera.theta) < 0.1);
   assert.deepEqual(rotated3D.panels[0].coordinate_bounds, wide3D.panels[0].coordinate_bounds);
-  assert.ok(
-    await frame.locator('#app-reset').isVisible(),
-    '仅旋转三维视角且无 camera 行时，Reset 按钮也会显示',
-  );
+  assert.ok(await frame.locator('#app-reset').isVisible(), '仅旋转三维视角且无 camera 行时，Reset 按钮也会显示');
   await frame.locator('#app-reset').click();
   await frame.locator('#app-reset').waitFor({ state: 'hidden' });
   const reset3D = await snapshot();
