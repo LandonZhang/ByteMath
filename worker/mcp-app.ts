@@ -1,5 +1,5 @@
 /** Version this URI when the embedded UI contract changes; hosts cache it. */
-export const GRAPH_UI_URI = 'ui://equation/graph-v10.html';
+export const GRAPH_UI_URI = 'ui://equation/graph-v13.html';
 export const LEGACY_GRAPH_UI_URIS = [
   'ui://equation/graph-v2.html',
   'ui://equation/graph-v3.html',
@@ -9,6 +9,7 @@ export const LEGACY_GRAPH_UI_URIS = [
   'ui://equation/graph-v7.html',
   'ui://equation/graph-v8.html',
   'ui://equation/graph-v9.html',
+  'ui://equation/graph-v10.html',
 ];
 export const GRAPH_UI_MIME = 'text/html;profile=mcp-app';
 export const graphResource = {
@@ -30,6 +31,7 @@ export function graphResourceContents(html: string, origin: string, uri = GRAPH_
     _meta: {
       ui: {
         prefersBorder: true,
+        permissions: { clipboardWrite: {} },
         // Let the host choose its sandbox origin; domain formats are host-specific.
         csp: { resourceDomains: inline ? ['blob:'] : [origin, 'blob:'], connectDomains: [] },
       },

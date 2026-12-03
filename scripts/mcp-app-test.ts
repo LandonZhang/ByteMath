@@ -17,6 +17,7 @@ async function rpc(method: string, params: object = {}) {
 const tools = await rpc('tools/list');
 const tool = tools.tools.find((t: any) => t.name === 'show_graph');
 const resource = (await rpc('resources/read', { uri: tool._meta.ui.resourceUri })).contents[0];
+assert.deepEqual(resource._meta.ui.permissions, { clipboardWrite: {} });
 const result = await rpc('tools/call', { name: 'show_graph', arguments: { equations: ['a = 2', 'y = a sin(x)'] } });
 const inline = process.env.MCP_TEST_INLINE === '1';
 const previewTool = tools.tools.find((t: any) => t.name === 'render_graph_preview');
@@ -60,6 +61,8 @@ const browser = await chromium.launch({
 });
 try {
   const page = await browser.newPage({ viewport: { width: 900, height: 700 } });
+  const hostOrigin = 'http://127.0.0.1:5195';
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: hostOrigin });
   await page.addInitScript(() => {
     const state = window as any;
     state.traceResults = [];
@@ -118,13 +121,13 @@ try {
     await route.fulfill({ response });
   });
   // A separate origin, with no nested iframe permission inside the app.
-  await page.route('http://127.0.0.1:5195/**', route =>
+  await page.route(`${hostOrigin}/**`, route =>
     route.fulfill({
       contentType: 'text/html',
-      body: '<!doctype html><html><body style="margin:0"><iframe title="Graph" sandbox="allow-scripts allow-same-origin allow-popups" style="width:100%;height:520px;border:0"></iframe></body></html>',
+      body: '<!doctype html><html><body style="margin:0"><iframe title="Graph" sandbox="allow-scripts allow-same-origin allow-popups" allow="clipboard-write" style="width:100%;height:520px;border:0"></iframe></body></html>',
     }),
   );
-  await page.goto('http://127.0.0.1:5195/');
+  await page.goto(hostOrigin);
   await page.evaluate(
     ({ html, origin }) => {
       const frame = document.querySelector('iframe')!;
@@ -316,10 +319,12 @@ try {
     `浏览器打开纯图标按钮应紧凑位于右上角安全区内: ${JSON.stringify(openBox)}`,
   );
   await openBrowser.click();
+  await frame.getByText('已复制图表链接。', { exact: true }).waitFor();
   await page.waitForFunction(() => (window as any).messages.some((m: any) => m.method === 'ui/open-link'));
   const openedUrl = await page.evaluate(
     () => (window as any).messages.filter((m: any) => m.method === 'ui/open-link').at(-1).params.url,
   );
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), openedUrl, '剪贴板和浏览器收到同一链接');
   const decodedOpened = await rpc('tools/call', { name: 'decode_graph_url', arguments: { url: openedUrl } });
   assert.ok(
     decodedOpened.structuredContent.equations[0].includes('3'),
@@ -332,17 +337,27 @@ try {
     window.open = () => null;
   });
   await openBrowser.click();
-  await frame.getByText('未能自动打开浏览器，请点击下方链接。').waitFor();
-  assert.ok(await frame.locator('#app-fallback').isVisible(), '无法自动打开时显示备用链接');
+  await frame.locator('#app-fallback').waitFor({ state: 'visible' });
   assert.equal(await frame.locator('#app-fallback').getAttribute('href'), openedUrl);
   await page.evaluate(() => ((window as any).rejectOpenLink = false));
   await frame.evaluate(() => {
     const win = window as any;
     window.open = win.__origOpen;
+    navigator.clipboard.writeText = () =>
+      Promise.reject(new DOMException('Clipboard policy denied', 'NotAllowedError'));
   });
+  const beforeDeniedCopy = await page.evaluate(
+    () => (window as any).messages.filter((m: any) => m.method === 'ui/open-link').length,
+  );
   await openBrowser.click();
-  await frame.waitForFunction(() => document.getElementById('app-status')?.textContent === '');
-  assert.ok(await frame.locator('#app-fallback').isHidden(), '成功打开后隐藏备用链接');
+  await frame.getByText('无法复制图表链接，请使用下方链接。').waitFor();
+  await page.waitForFunction(
+    count => (window as any).messages.filter((m: any) => m.method === 'ui/open-link').length === count + 1,
+    beforeDeniedCopy,
+  );
+  await frame.waitForFunction(() => !(document.getElementById('app-open-browser') as HTMLButtonElement).disabled);
+  assert.ok(await frame.locator('#app-fallback').isVisible(), '复制被拒绝后保留备用链接');
+  await frame.evaluate(() => (navigator.clipboard.writeText = Clipboard.prototype.writeText));
 
   const attachGraph = frame.getByRole('button', { name: '附上当前图' });
   await attachGraph.click();

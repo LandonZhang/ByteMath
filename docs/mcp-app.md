@@ -1,7 +1,7 @@
 # Equation.io in MCP Apps hosts
 
 `show_graph` returns validated equations and share links with an MCP Apps UI
-resource (`ui://equation/graph-v10.html`). The UI reuses the website's editor and
+resource (`ui://equation/graph-v13.html`). The UI reuses the website's editor and
 WebGL renderer. `encode_graph_url` and `decode_graph_url` remain data-only tools.
 No API key, account, or OpenAI API calls are needed by the server.
 
@@ -20,7 +20,7 @@ for the matching original result. Graphs still have shareable URLs.
 
 ### 在浏览器中打开当前图
 
-图表加载后，右上角提供紧凑的纯图标「在浏览器中打开」按钮。点击前会先同步当前编辑器中的公式和已回写的视角行，编码出最新的 `/g/<payload>` 链接，优先通过 MCP Apps 的 `ui/open-link` 交给宿主在外部浏览器打开；若宿主未声明 `openLinks` 或拒绝打开，则自动回退到新标签页或显示备用链接。
+点击「在浏览器中打开」时，ByteMath 用当前公式和已回写的视角行生成 `/g/<payload>` 链接，立即尝试复制，再沿用 `ui/open-link` 或新标签页的跳转流程。图表资源通过 `clipboardWrite` 请求剪贴板写入权限，由宿主决定是否允许。复制失败时，卡片会显示备用链接。
 
 ### 保存当前图为 PNG
 

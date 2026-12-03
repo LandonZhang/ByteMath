@@ -53,6 +53,15 @@ const COLLAPSE_ICON = icon('M13 6.5H9.5V3M3 9.5h3.5V13');
 const strings = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every(row => typeof row === 'string');
 
+async function copyGraphLink(url: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(url);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function imageContent(png: Blob): Promise<GraphAttachment['image']> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -274,6 +283,14 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
       const rows = editor.getRows();
       link(rows);
       const url = open.href;
+      // 在等待宿主打开链接之前发起复制，保留本次点击提供的浏览器权限。
+      const copying = copyGraphLink(url).then(copied => {
+        if (!closing && hasResult && source === openSource) {
+          status.textContent = copied ? '已复制图表链接。' : '无法复制图表链接，请使用下方链接。';
+          if (!copied && fallback) fallback.hidden = false;
+        }
+        return copied;
+      });
       let opened = false;
       if (connected && app.getHostCapabilities()?.openLinks) {
         try {
@@ -290,15 +307,8 @@ export async function connectGraphApp(loadEditor: () => Promise<GraphEditor>) {
           opened = false;
         }
       }
-      if (!closing && source === openSource) {
-        if (opened) {
-          status.textContent = '';
-          if (fallback) fallback.hidden = true;
-        } else {
-          status.textContent = '未能自动打开浏览器，请点击下方链接。';
-          if (fallback) fallback.hidden = false;
-        }
-      }
+      const copied = await copying;
+      if (!closing && hasResult && source === openSource && fallback) fallback.hidden = opened && copied;
     } finally {
       opening = false;
       if (!closing) syncReset();

@@ -736,6 +736,7 @@ describe('syntax resource', () => {
     expect(resource.text).toContain('href="https://equation.io/assets/graph.css"');
     expect(resource.text).not.toContain('__EQUATION_ORIGIN__');
     expect(resource._meta.ui.csp).toEqual({ resourceDomains: ['https://equation.io', 'blob:'], connectDomains: [] });
+    expect(resource._meta.ui.permissions).toEqual({ clipboardWrite: {} });
     expect(resource._meta.ui).not.toHaveProperty('domain');
     expect(resource._meta['openai/widgetDomain']).toBe('https://equation.io');
     const args = { equations: ['a = 2', 'y = a sin(x)'] };
