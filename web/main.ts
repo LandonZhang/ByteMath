@@ -82,6 +82,7 @@ import { type Classified, valueReadout } from '../lib/plot.ts';
 import { type SpecialPoint, mappedSpecialPoints, specialPoints, curveTracer, fmtTraced } from '../lib/special.ts';
 import { stripNote, keepNote, noteStart, noteColor, splitStatements } from '../lib/statements.ts';
 import { scaleViewAt, clampPhi } from '../lib/view.ts';
+import { bounds3D, insideBox3D } from '../lib/coordinates3d.ts';
 import { type AxisMap, toWorld } from '../lib/axis-map.ts';
 import {
   type PlaneMap,
@@ -222,7 +223,9 @@ export function recompileAll() {
   // depth-sorted sprites. Whether a panel is 3D is only known once every
   // row has classified, which is why this waits for the loop to finish.
   const panels3D = new Set(
-    equations.filter(e => !e.error && (e.cls?.needs3D || e.viewSpec?.kind === 'surface')).map(e => e.panel),
+    equations
+      .filter(e => !e.error && (e.cls?.needs3D || e.viewSpec?.kind === 'surface' || e.viewSpec?.kind === 'axes3d'))
+      .map(e => e.panel),
   );
   for (const eq of equations) {
     if (!eq.cls || eq.error || !panels3D.has(eq.panel)) continue;
@@ -2556,6 +2559,9 @@ function surfaceAt(clientX: number, clientY: number) {
   if (!surface) return null;
   const rect = canvas.getBoundingClientRect();
   const box = panelClientRect();
+  const coordinates = app.cur.coordinates3D;
+  const range = coordinates?.bounds ? bounds3D(coordinates) : undefined;
+  const visible = range && ((p: readonly number[]) => insideBox3D(p, range));
   const { vp, invVp, eye } = cameraMatrices(app.camera, box.width / box.height);
   // The pixel on the far plane, back into space.
   const nx = ((clientX - box.left) / box.width) * 2 - 1;
@@ -2568,7 +2574,7 @@ function surfaceAt(clientX: number, clientY: number) {
   };
   return {
     surface,
-    hit: raySurface(surface, eye, dir),
+    hit: raySurface(surface, eye, dir, visible),
     toCanvas,
     units: (x: number, y: number) => surfacePixel(surface, x, y, toCanvas),
     // Nothing of the surface nearer along the ray to it.
@@ -2577,6 +2583,7 @@ function surfaceAt(clientX: number, clientY: number) {
         surface,
         eye,
         p.map((v, k) => v - eye[k]),
+        visible,
       );
       return !h || h.t > 0.999;
     },
@@ -3118,7 +3125,7 @@ export function graphEditor(): GraphEditor {
           const rect = { ...panel.layout.rect };
           if (panel.mode === '3d') {
             const camera: Camera3D = { ...panel.camera, target: [...panel.camera.target] };
-            return { mode: panel.mode, rect, camera };
+            return { mode: panel.mode, rect, camera, coordinate_bounds: bounds3D(panel.coordinates3D) };
           }
           const { cx, cy, upp, ratio = 1 } = panel.view;
           const halfWidth = (rect.w * upp) / 2;

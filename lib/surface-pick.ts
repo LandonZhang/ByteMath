@@ -54,7 +54,12 @@ const gridY = (map: SurfaceMap, j: number) => map.y[0] + ((map.y[1] - map.y[0]) 
  * surface, and the nearest of those wins: a coarse triangle can stand a
  * little in front of the true surface behind another's hit.
  */
-export function raySurface(map: SurfaceMap, o: readonly number[], d: readonly number[]): SurfaceHit | null {
+export function raySurface(
+  map: SurfaceMap,
+  o: readonly number[],
+  d: readonly number[],
+  visible?: (point: Vec3) => boolean,
+): SurfaceHit | null {
   const { pos } = meshOf(map);
   const n = MESH_N + 1;
   const hits: Array<{ t: number; x: number; y: number }> = [];
@@ -75,9 +80,12 @@ export function raySurface(map: SurfaceMap, o: readonly number[], d: readonly nu
   if (!hits.length) return null;
   hits.sort((p, q) => p.t - q.t);
   let best: SurfaceHit | null = null;
-  for (const h of hits.slice(0, 4)) {
+  let checked = 0;
+  for (const h of hits) {
     const r = refine(map, o, d, h.x, h.y, h.t) ?? { ...h, point: surfacePoint(map, h.x, h.y) };
+    if (visible && !visible(r.point)) continue;
     if (r.t > 0 && (!best || r.t < best.t)) best = r;
+    if (++checked === 4) break;
   }
   return best;
 }

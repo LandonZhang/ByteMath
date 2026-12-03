@@ -1530,6 +1530,13 @@ or link-only requests. Clients without MCP Apps support can open share_url.
   locked)`, `camera(0.4, 0.3, 8, locked)`): dragging and zooming leave it
   where the row puts it.
 
+## 三维坐标与绘制范围
+
+- 每个面板可以设置一行 `axes3d(x = -2..2, y = -2..2, z = -3..3)`。三轴默认范围都是 -3 到 3。这个范围裁剪隐式曲面和几何平面。指定绘制范围后也会裁剪参数曲面。相机旋转和平移缩放不改变范围。
+- `x_axis = -4..4`、`y_axis`、`z_axis` 可覆盖相应轴的端点。轴默认沿绘制范围。范围不经过原点时，轴靠最近的绘图区边缘。用 `x_step = 1`、`y_step`、`z_step` 固定主刻度间隔。省略的间隔按该轴在屏幕上的距离自动选取，随缩放和旋转改变。
+- `plane = on` 默认显示范围内的半透明 xOy 平面，即 z = 0。用 `plane = off` 隐藏它。网格默认关闭，`grid = on` 打开参考网格与曲面纹理。现有 `grid(on)`、`grid(axes)` 和 `grid(off)` 也可控制三维显示。
+- 设置绘制范围后，如果没有 `camera(...)`，相机自动对准绘制范围的中心。把 `axes3d(...)` 作为一行交给 `show_graph` 即可。
+
 ## Split views (panels)
 
 A row of three or more dashes, `---`, splits the graph into panels. Rows

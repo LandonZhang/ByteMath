@@ -18,6 +18,7 @@ import { type Classified, dotPlot } from '../lib/plot.ts';
 import { type SpecialPoint, curveTracer } from '../lib/special.ts';
 import { advanceState, initialState } from '../lib/state.ts';
 import { type ViewSpec, type View2DSpec, linkedWindow } from '../lib/view.ts';
+import type { Coordinates3DSpec } from '../lib/coordinates3d.ts';
 import type { AxisMaps } from '../lib/axis-map.ts';
 import type { Table } from '../lib/csv.ts';
 import { fullscreenQuad } from './gl.ts';
@@ -358,6 +359,9 @@ export interface Panel {
   locked: boolean;
   /** The panel's grid(…) row, if any. */
   grid?: GridRowSpec;
+  coordinates3D?: Coordinates3DSpec;
+  fitted3DBounds?: string;
+  axisSteps3D?: Array<number | undefined>;
   /** Row texts last applied to the live view/camera (see applyViewportRows). */
   appliedViewText: string | null;
   appliedCameraText: string | null;
@@ -487,6 +491,7 @@ function syncPanels() {
     p.lattice = null;
     p.locked = false;
     p.grid = undefined;
+    p.coordinates3D = undefined;
     if (p.fresh && p.layout.rect.w && p.layout.rect.h) {
       p.fresh = false;
       p.view.upp = 12 / Math.min(p.layout.rect.w, p.layout.rect.h);
@@ -499,6 +504,10 @@ function syncPanels() {
     const spec = eq.viewSpec;
     // A panel drawing on a surface (on(…)) is 3D.
     if (spec?.kind === 'surface') p.mode = '3d';
+    if (spec?.kind === 'axes3d') {
+      p.mode = '3d';
+      p.coordinates3D = spec;
+    }
     if (spec?.kind === 'grid') p.grid = spec;
     if ((spec?.kind === 'view' || spec?.kind === 'camera') && spec.locked) p.locked = true;
   }

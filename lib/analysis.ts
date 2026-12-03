@@ -179,7 +179,7 @@ export interface Analysis {
 /** A viewport row by its text: a `---` divider, or a view/camera/grid call
  *  that is not the definition of a function by that name (`grid(x) = …`). */
 export const isViewportText = (text: string): boolean =>
-  isDividerRow(text) || (/^(view|camera|grid|on)\s*\(/i.test(text) && !scanDefinition(text));
+  isDividerRow(text) || (/^(view|camera|grid|on|axes3d)\s*\(/i.test(text) && !scanDefinition(text));
 
 /** No source splitting here: one input row remains one result, including blanks. */
 export function prepareDocument(
@@ -908,7 +908,7 @@ function analyzeDocument(document: PreparedDocument, context: AnalysisContext): 
       const badRow = badTableRow(row.text);
       if (badRow) throw new Error(badRow);
       // A call to the user's own view/camera/grid function is theirs.
-      const head = /^\s*(view|camera|grid|on)\s*\(/.exec(row.text);
+      const head = /^\s*(view|camera|grid|on|axes3d)\s*\(/.exec(row.text);
       const view = head && fnNames.has(head[1]) ? null : parseViewRow(row.text, ropts.consts!, viewDoc);
       if (view) {
         // Each panel frames itself: a divider starts a fresh set.

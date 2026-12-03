@@ -20,6 +20,7 @@ import { type AxisMaps, SCREEN, parseAxisMap, screenWindowOk, toWorld, windowToS
 import { parsePlaneMap } from './plane-map.ts';
 import { type SurfaceSpec, parseSurfaceMap } from './surface-map.ts';
 import type { MapDoc } from './defs.ts';
+import { type Axis3D, type Coordinates3DSpec, validRange3D, validStep3D } from './coordinates3d.ts';
 
 export interface View2DSpec {
   kind: 'view';
@@ -62,9 +63,9 @@ export interface Camera3DSpec {
 
 /** Viewport rows: the framing rows, plus the split-view rows of lib/panels.ts
  *  (a `---` divider, a `grid(…)`), which are document structure the same way. */
-export type ViewSpec = View2DSpec | Camera3DSpec | SplitSpec | GridRowSpec | SurfaceSpec;
+export type ViewSpec = View2DSpec | Camera3DSpec | SplitSpec | GridRowSpec | SurfaceSpec | Coordinates3DSpec;
 
-const HEAD_RE = /^\s*(view|camera|on)\s*\(([\s\S]*)\)\s*$/;
+const HEAD_RE = /^\s*(view|camera|on|axes3d)\s*\(([\s\S]*)\)\s*$/;
 
 /** Split on top-level commas only, so a (tx, ty, tz) target stays one arg. */
 function splitArgs(s: string): string[] {
@@ -169,6 +170,38 @@ function planeView(spec: View2DSpec, maps: AxisMaps, ranges: Array<[string, [num
   return { ...spec, maps: { plane: maps.plane } };
 }
 
+function parseCoordinatesRow(args: string[], env: Record<string, number>, doc: MapDoc): Coordinates3DSpec {
+  const spec: Coordinates3DSpec = { kind: 'axes3d' };
+  const seen = new Set<string>();
+  for (const arg of args) {
+    const named = /^(plane|grid|[xyz](?:_axis|_step)?)\s*=\s*(.+)$/.exec(arg);
+    if (!named)
+      throw new Error('坐标设置示例：axes3d(x = -3..3, x_axis = -4..4, x_step = 1, plane = on, grid = off)。');
+    const [, key, value] = named;
+    if (seen.has(key)) throw new Error(`axes3d(…) 重复设置了 ${key}。`);
+    seen.add(key);
+    if (key === 'plane' || key === 'grid') {
+      if (value !== 'on' && value !== 'off') throw new Error(`${key} 需要设置为 on 或 off。`);
+      spec[key] = value === 'on';
+    } else {
+      const axis = key[0] as Axis3D;
+      if (key.endsWith('_step')) {
+        const step = num(value, env, key, doc);
+        if (!validStep3D(step)) throw new Error(`${key} 必须是可绘制的正数。`);
+        (spec.steps ??= {})[axis] = step;
+      } else {
+        const range = splitRange(value);
+        if (!range) throw new Error(`${key} 需要用 最小值..最大值 指定范围。`);
+        const lo = num(range[0], env, key, doc);
+        const hi = num(range[1], env, key, doc);
+        if (!validRange3D(lo, hi)) throw new Error(`${key} 需要可绘制且最小值小于最大值的范围。`);
+        (key.endsWith('_axis') ? (spec.axes ??= {}) : (spec.bounds ??= {}))[axis] = [lo, hi];
+      }
+    }
+  }
+  return spec;
+}
+
 /**
  * Parse a viewport row. Returns null when the text is not one (so ordinary
  * rows fall through to the expression parser); throws a row-friendly error
@@ -185,6 +218,7 @@ export function parseViewRow(text: string, env: Record<string, number>, doc: Map
   const m = HEAD_RE.exec(text);
   if (!m) return null;
   const args = splitArgs(m[2]);
+  if (m[1] === 'axes3d') return parseCoordinatesRow(args, env, doc);
   // A bare `locked` pins the panel; it may sit anywhere among the arguments.
   const lockAt = args.findIndex(a => /^locked$/i.test(a));
   const locked = lockAt >= 0;

@@ -2,6 +2,8 @@ import { type View2DSpec, scaleViewAt } from './view.ts';
 import { describe, expect, it } from 'vitest';
 import { analyzeRows } from './analysis.ts';
 import { fitView2D, formatCameraRow, formatViewRow, formatViewSpec, orientLattice, parseViewRow } from './view.ts';
+import { axisRange3D, bounds3D } from './coordinates3d.ts';
+import { axisLayout, cameraMatrices } from '../web/render3d.ts';
 
 const parse = (text: string, env: Record<string, number> = {}) => parseViewRow(text, env);
 
@@ -47,6 +49,47 @@ describe('parseViewRow', () => {
     expect(() => parse('camera(1)')).toThrow(/Expected camera/);
     expect(() => parse('camera(0, 1, -3)')).toThrow(/positive/);
     expect(() => parse('camera(0, 1, (1, 2))')).toThrow(/3 components/);
+  });
+});
+
+describe('三维坐标设置', () => {
+  it('分别解析绘制范围、轴端点、刻度和平面开关', () => {
+    const row = parse('axes3d(x = -a..a, x_axis = -4..4, z = -1..5, y_step = 0.5, plane = on, grid = off)', { a: 2 });
+    if (row?.kind !== 'axes3d') throw new Error('缺少三维坐标设置');
+    expect(bounds3D(row)).toEqual({ lo: [-2, -3, -1], hi: [2, 3, 5] });
+    expect(axisRange3D(row, 'x')).toEqual([-4, 4]);
+    expect(row).toMatchObject({ steps: { y: 0.5 }, plane: true, grid: false });
+  });
+
+  it('拒绝无效设置和同一面板里的重复设置', () => {
+    for (const text of [
+      'axes3d(x = 5..2)',
+      'axes3d(z_axis = 0..0)',
+      'axes3d(x_step = 0)',
+      'axes3d(plane = yes)',
+      'axes3d(x = 1..2, x = 3..4)',
+    ]) {
+      expect(() => parse(text)).toThrow();
+    }
+    expect(analyzeRows(['axes3d(plane = off)', 'axes3d(grid = on)']).rows[1].error).toBeTruthy();
+  });
+
+  it('按各轴的投影调整刻度，保留 AI 指定的间隔', () => {
+    const camera = { target: [0, 0, 0] as [number, number, number], theta: -Math.PI / 3, phi: 0.57, radius: 14 };
+    const axis = (view: typeof camera, fixed?: number) => {
+      const { vp } = cameraMatrices(view, 900 / 520);
+      const frame = fixed === undefined ? {} : { coordinates: { kind: 'axes3d' as const, steps: { x: fixed } } };
+      return axisLayout(frame, bounds3D(), 0, vp, 900, 520);
+    };
+    const normal = axis(camera);
+    const closer = axis({ ...camera, radius: 5 });
+    const nearSide = axis({ ...camera, theta: -0.03, phi: 0.04 });
+    expect(normal.step).toBe(1);
+    expect(closer.step).toBe(0.5);
+    expect(closer.ticks).toContain(0.5);
+    expect(nearSide.ticks.length).toBeLessThan(normal.ticks.length);
+    expect([closer.lo, closer.hi]).toEqual([normal.lo, normal.hi]);
+    expect(axis({ ...camera, radius: 5 }, 2).step).toBe(2);
   });
 });
 

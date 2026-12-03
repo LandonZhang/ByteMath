@@ -11,10 +11,12 @@ import { arrowConeInstances, buildUnitCone } from '../lib/cone.ts';
 import { finiteRuns } from '../lib/curve3d.ts';
 import { GLSL_PRELUDE, uniformName } from '../lib/glsl.ts';
 import { type Frame, ProgramCache, QUAD_VERT, compileProgram } from './gl.ts';
+import { type Box3D, type Coordinates3DSpec, type Vec3, axes3D, axisRange3D, bounds3D } from '../lib/coordinates3d.ts';
 import { type Mat4, invert, lookAt, multiply, perspective } from './mat4.ts';
 import { type OverlayBox, beginOverlay, drawTextLabel, niceSpacing, paramDecls } from './render2d.ts';
 import { glslVec3, theme } from './theme.ts';
 import { RetainedGeometry } from './retained-geometry.ts';
+import { AxisLabels3D, type AxisLabel } from './axis-labels3d.ts';
 
 export interface Camera3D {
   target: [number, number, number];
@@ -34,7 +36,7 @@ export interface Surface3D {
   params?: string[];
 }
 
-/** Half-width of the axis-aligned box every 3D plot is clipped to. */
+/** 线段求解和流线采样仍使用相机附近的范围。 */
 export const cameraBoxR = (cam: Camera3D): number => cam.radius * 0.85;
 /** Radius of the ball around the target where a cloud is at full density;
  *  it thins to nothing at twice that, still short of the camera (at
@@ -192,27 +194,46 @@ export function projectToScreen(vp: Mat4, p: readonly number[], w: number, h: nu
   return [((cx / cw) * 0.5 + 0.5) * w, (0.5 - (cy / cw) * 0.5) * h];
 }
 
+const BOX_UNIFORMS = `
+uniform vec3 uBoxLo;
+uniform vec3 uBoxHi;
+
+bool outsideBox(vec3 p) {
+  return any(lessThan(p, uBoxLo)) || any(greaterThan(p, uBoxHi));
+}
+`;
+
+const PARAMETRIC_CLIP = `
+${BOX_UNIFORMS}
+uniform bool uClipSurface;
+`;
+
 const MARCH_COMMON = `
 uniform mat4 uInvVP;
 uniform mat4 uVP;
 uniform vec2 uRes;
 uniform vec2 uOrigin;
-uniform float uBoxR;
 uniform float t;
+${BOX_UNIFORMS}
 
 vec3 unproject(vec3 ndc) {
   vec4 p = uInvVP * vec4(ndc, 1.0);
   return p.xyz / p.w;
 }
 
-// Ray/AABB intersection for the box [-uBoxR, uBoxR]^3.
+// 求光线在三维绘制范围内的区间。平行于边界的光线单独处理。
 vec2 boxSpan(vec3 ro, vec3 rd) {
-  vec3 inv = 1.0 / rd;
-  vec3 t1 = (vec3(-uBoxR) - ro) * inv;
-  vec3 t2 = (vec3(uBoxR) - ro) * inv;
-  vec3 tmin = min(t1, t2);
-  vec3 tmax = max(t1, t2);
-  return vec2(max(max(tmin.x, tmin.y), tmin.z), min(min(tmax.x, tmax.y), tmax.z));
+  vec2 span = vec2(-1e30, 1e30);
+  for (int i = 0; i < 3; i++) {
+    if (abs(rd[i]) < 1e-12) {
+      if (ro[i] < uBoxLo[i] || ro[i] > uBoxHi[i]) return vec2(1.0, -1.0);
+    } else {
+      float a = (uBoxLo[i] - ro[i]) / rd[i];
+      float b = (uBoxHi[i] - ro[i]) / rd[i];
+      span = vec2(max(span.x, min(a, b)), min(span.y, max(a, b)));
+    }
+  }
+  return span;
 }
 
 float depthOf(vec3 p) {
@@ -334,6 +355,7 @@ vec3 gradF(vec3 p, float h) {
 precision highp float;
 uniform vec3 uColor;
 uniform vec3 uEye;
+uniform bool uSurfaceGrid;
 ${CHUNK_DECL}
 ${JITTER_DECL}
 ${paramDecls(params)}
@@ -448,42 +470,45 @@ void main() {
   if (!hit) discard;
 
   vec3 p = ro + rd * tHit;
-  float h = max(rayLen * 2e-3, uBoxR * 1e-4);
+  float h = rayLen * 2e-3;
   vec3 n = normalize(gradF(p, h));
   n = facing(n, rd);
 
-  // Subtle checker so the surface reads as a grid: the product of each
-  // axis's alternating ±1 cells, each box-filtered over what the pixel
-  // covers along that axis — its footprint on the surface, and the march's
-  // error along the ray. Unfiltered, a surface on a cell boundary flipped
-  // cells with the sign of that error, in rings around the camera, and far
-  // or grazing surfaces aliased into moiré; filtered, a boundary reads as an
-  // even mean and fine cells fade out. Cell boundaries lie on the coordinate
-  // planes, so a sphere splits along its equator and meridians like a globe;
-  // a plane on a boundary (x = 0) reads flat, its mean.
-  float cs = uBoxR / 4.0;
-  // The footprint along each axis, from where the next pixels' rays (across
-  // and up) meet the surface's tangent plane; a ray parallel to it covers
-  // the whole axis.
-  vec3 footprint = vec3(0.0);
-  for (int k = 0; k < 2; k++) {
-    vec2 ndcK = ndc + (k == 0 ? vec2(2.0 / uRes.x, 0.0) : vec2(0.0, 2.0 / uRes.y));
-    vec3 roK = unproject(vec3(ndcK, -1.0));
-    vec3 rdK = unproject(vec3(ndcK, 1.0)) - roK;
-    vec3 dp = roK + rdK * (dot(p - roK, n) / dot(rdK, n)) - p;
-    footprint += all(lessThan(abs(dp), vec3(1e6))) ? abs(dp) : vec3(1e6);
+  vec3 base = uColor;
+  if (uSurfaceGrid) {
+    // Subtle checker so the surface reads as a grid: the product of each
+    // axis's alternating ±1 cells, each box-filtered over what the pixel
+    // covers along that axis — its footprint on the surface, and the march's
+    // error along the ray. Unfiltered, a surface on a cell boundary flipped
+    // cells with the sign of that error, in rings around the camera, and far
+    // or grazing surfaces aliased into moiré; filtered, a boundary reads as an
+    // even mean and fine cells fade out. Cell boundaries lie on the coordinate
+    // planes, so a sphere splits along its equator and meridians like a globe;
+    // a plane on a boundary (x = 0) reads flat, its mean.
+    vec3 size = uBoxHi - uBoxLo;
+    float cs = max(max(size.x, size.y), size.z) / 8.0;
+    // The footprint along each axis, from where the next pixels' rays (across
+    // and up) meet the surface's tangent plane; a ray parallel to it covers
+    // the whole axis.
+    vec3 footprint = vec3(0.0);
+    for (int k = 0; k < 2; k++) {
+      vec2 ndcK = ndc + (k == 0 ? vec2(2.0 / uRes.x, 0.0) : vec2(0.0, 2.0 / uRes.y));
+      vec3 roK = unproject(vec3(ndcK, -1.0));
+      vec3 rdK = unproject(vec3(ndcK, 1.0)) - roK;
+      vec3 dp = roK + rdK * (dot(p - roK, n) / dot(rdK, n)) - p;
+      footprint += all(lessThan(abs(dp), vec3(1e6))) ? abs(dp) : vec3(1e6);
+    }
+    vec3 w = max((footprint + 16.0 * tErr * abs(rd)) / cs, 1e-4);
+    vec3 q = p / cs;
+    // The integral of the ±1 cells is a triangle wave; its difference across w is the box filter.
+    vec3 cell = 2.0 * (abs(fract((q - 0.5 * w) * 0.5) - 0.5) - abs(fract((q + 0.5 * w) * 0.5) - 0.5)) / w;
+    float checker = 0.5 - 0.5 * cell.x * cell.y * cell.z;
+    base *= 0.92 + 0.08 * checker;
   }
-  vec3 w = max((footprint + 16.0 * tErr * abs(rd)) / cs, 1e-4);
-  vec3 q = p / cs;
-  // The integral of the ±1 cells is a triangle wave; its difference across w is the box filter.
-  vec3 cell = 2.0 * (abs(fract((q - 0.5 * w) * 0.5) - 0.5) - abs(fract((q + 0.5 * w) * 0.5) - 0.5)) / w;
-  float checker = 0.5 - 0.5 * cell.x * cell.y * cell.z;
-  vec3 base = uColor * (0.92 + 0.08 * checker);
+
 
   vec3 col = shade(base, n, rd);
-  // Distance fade toward the box edge keeps clipped surfaces from popping.
-  float edge = smoothstep(uBoxR, uBoxR * 0.96, max(max(abs(p.x), abs(p.y)), abs(p.z)));
-  outColor = vec4(col, 0.6 + 0.4 * edge);
+  outColor = vec4(col, 1.0);
   gl_FragDepth = depthOf(p);
 }
 `;
@@ -657,24 +682,27 @@ vec3 Pv(float u, float v) { return (P(u, v + 1e-3) - P(u, v - 1e-3)) * 500.0; }`
 precision highp float;
 uniform vec3 uColor;
 uniform vec3 uEye;
+uniform bool uSurfaceGrid;
 uniform float t;
 ${paint ? 'uniform float uGain;' : ''}
 ${paramDecls(params)}
 in vec2 vUV;
 in vec3 vPos;
 out vec4 outColor;
+${PARAMETRIC_CLIP}
 ${GLSL_PRELUDE}
 ${SHADE}
 ${tangents}
 ${paint ? `float K(float u, float v) { return ${paint}; }` : ''}
 
 void main() {
+  if (uClipSurface && outsideBox(vPos)) discard;
   vec3 n = normalize(cross(Pu(vUV.x, vUV.y), Pv(vUV.x, vUV.y)));
   vec3 rd = normalize(vPos - uEye);
   n = facing(n, rd);
 
   // Faint parameter checker so the (u,v) mapping reads.
-  float checker = mod(floor(vUV.x * 8.0) + floor(vUV.y * 8.0), 2.0);
+  float pattern = uSurfaceGrid ? 0.92 + 0.08 * mod(floor(vUV.x * 8.0) + floor(vUV.y * 8.0), 2.0) : 1.0;
 ${
   paint
     ? `  // Coloured by a scalar (its curvature), diverging about 0 as a scalar
@@ -684,8 +712,8 @@ ${
   float k = K(vUV.x, vUV.y);
   float s = isnan(k) || isinf(k) ? 0.0 : eq_tanh(k * uGain);
   vec3 tint = s >= 0.0 ? uColor : vec3(1.0) - uColor;
-  vec3 base = mix(vec3(0.8), tint, abs(s)) * (0.92 + 0.08 * checker);`
-    : `  vec3 base = uColor * (0.92 + 0.08 * checker);`
+  vec3 base = mix(vec3(0.8), tint, abs(s)) * pattern;`
+    : `  vec3 base = uColor * pattern;`
 }
 
   outColor = vec4(shade(base, n, rd), 1.0);
@@ -770,6 +798,7 @@ ${paramDecls(params)}
 in vec2 vUV;
 in vec3 vPos;
 out vec4 outColor;
+${PARAMETRIC_CLIP}
 ${GLSL_PRELUDE}
 ${SHADE}
 ${tangents}
@@ -801,7 +830,7 @@ void main() {
   vec2 jx = vec2(dFdx(x), dFdx(y)), jy = vec2(dFdy(x), dFdy(y));
   float fw = fwidth(f);
 ${edges.length ? `  float ev[${edges.length}] = float[${edges.length}](${edges.map((_, i) => `E${i}(x, y)`).join(', ')});\n  float ew[${edges.length}] = float[${edges.length}](${edges.map((_, i) => `fwidth(ev[${i}])`).join(', ')});` : ''}
-  if (isnan(f) || isinf(f)) discard;
+  if (isnan(f) || isinf(f) || (uClipSurface && outsideBox(vPos))) discard;
 ${body}
   if (alpha < 0.004) discard;
   vec3 n = normalize(cross(Pu(u, v), Pv(u, v)));
@@ -897,6 +926,7 @@ const CONE_FRAG = `#version 300 es
 precision highp float;
 uniform vec3 uColor;
 uniform vec3 uEye;
+uniform float uAlpha;
 in vec3 vPos;
 in vec3 vLocal;
 in vec3 vX;
@@ -917,7 +947,7 @@ void main() {
   vec3 n = normalize(vX * localN.x / vScale.x + vY * localN.y / vScale.x + vZ * localN.z / vScale.y);
   vec3 rd = normalize(vPos - uEye);
   n = facing(n, rd);
-  outColor = vec4(shade(uColor, n, rd), 1.0);
+  outColor = vec4(shade(uColor, n, rd), uAlpha);
 }
 `;
 
@@ -1025,6 +1055,7 @@ void main() {
 const POINT_FRAG = `#version 300 es
 precision highp float;
 uniform bool uDepthPass;
+uniform vec3 uRimColor;
 in vec3 vColor;
 in float vAlpha;
 in float vSize;
@@ -1033,12 +1064,12 @@ void main() {
   vec2 q = gl_PointCoord - 0.5;
   float r = length(q);
   if (r > 0.5) discard;
-  // Edges a pixel wide at any size. The white rim is part of the dot's look
-  // up close; on a dot a few pixels across it would be all rim, so it goes.
+  // Edges a pixel wide at any size. The outline rim follows the canvas theme
+  // so bright dots stay crisp on dark canvases without a harsh white ring.
   float px = 1.0 / vSize;
   float edge = 1.0 - smoothstep(0.5 - px, 0.5, r);
   float rim = vSize < 4.0 ? 1.0 : 1.0 - smoothstep(0.38 - px, 0.5 - px, r);
-  vec3 col = mix(mix(vec3(1.0), vColor, rim), vColor, 1.0 - smoothstep(4.0, 10.0, vSize));
+  vec3 col = mix(mix(uRimColor, vColor, rim), vColor, 1.0 - smoothstep(4.0, 10.0, vSize));
   float alpha = vAlpha * edge;
   if (uDepthPass && alpha < 0.5) discard;
   outColor = vec4(col, alpha);
@@ -1074,8 +1105,8 @@ void main() {
   vec2 span = boxSpan(ro, rd);
   if (!(hitT >= max(span.x, 0.0) && hitT <= span.y)) discard;
   vec3 p = ro + rd * hitT;
-  // How far inside the box, against a width that stays about constant on screen.
-  float inside = uBoxR - max(max(abs(p.x), abs(p.y)), abs(p.z));
+  vec3 edge = min(p - uBoxLo, uBoxHi - p);
+  float inside = min(min(edge.x, edge.y), edge.z);
   float w = hitT * 0.0015;
   float rim = 1.0 - smoothstep(w, 2.0 * w, inside);
   // Seen edge-on a sheet thins to nothing, so it takes a touch more colour.
@@ -1090,17 +1121,16 @@ void main() {
  *  enough that a line in it or behind it shows. */
 const PLANE_ALPHA = 0.22;
 
-/** The z=0 reference plane with the same adaptive grid as the 2D view. */
+/** z = 0 的柔和半透明参考平面，边缘平滑渐隐，网格间距与坐标轴一致。 */
 const planeFrag = (): string => `#version 300 es
 precision highp float;
-uniform float uMajor;
-uniform float uMinor;
+uniform vec2 uStep;
 out vec4 outColor;
 ${MARCH_COMMON}
 
-float lineAlpha(float coord, float spacing, float halfWidth) {
-  float d = abs(coord - spacing * round(coord / spacing));
-  return 1.0 - smoothstep(halfWidth, halfWidth * 2.0, d);
+float lineAlpha(float coord, float spacing, float footprint) {
+  float d = abs(mod(coord + spacing * 0.5, spacing) - spacing * 0.5);
+  return (1.0 - smoothstep(0.1, 1.25, d / footprint)) * smoothstep(3.0, 10.0, spacing / footprint);
 }
 
 void main() {
@@ -1112,38 +1142,115 @@ void main() {
   float t = -ro.z / rd.z;
   if (t <= 0.0) discard;
   vec3 p = ro + rd * t;
-  if (max(abs(p.x), abs(p.y)) > uBoxR) discard;
-
-  // Line width proportional to distance so it stays roughly screen-constant.
-  float w = t * 0.0015;
-  float minor = max(lineAlpha(p.x, uMinor, w), lineAlpha(p.y, uMinor, w));
-  float major = max(lineAlpha(p.x, uMajor, w * 1.4), lineAlpha(p.y, uMajor, w * 1.4));
-  float axis = max(lineAlpha(p.x, 1e30, w * 2.2), lineAlpha(p.y, 1e30, w * 2.2));
-  float a = max(max(minor * ${(0.18 * theme.planeGrid).toFixed(3)}, major * ${(0.34 * theme.planeGrid).toFixed(3)}), axis * ${(0.6 * theme.planeGrid).toFixed(3)});
-  float fade = 1.0 - smoothstep(uBoxR * 0.6, uBoxR, length(p.xy));
-  if (a * fade < 0.01) discard;
-  outColor = vec4(${glslVec3(theme.plane)}, a * fade);
+  p.z = 0.0;
+  vec2 footprint = max(fwidth(p.xy), vec2(1e-12));
+  if (outsideBox(p)) discard;
+  vec2 span = max(uBoxHi.xy - uBoxLo.xy, vec2(1e-6));
+  vec2 inset = min(p.xy - uBoxLo.xy, uBoxHi.xy - p.xy) / span;
+  // 边缘平滑羽化淡出，呈现类似 GeoGebra 3D 的轻盈柔和平面，避免生硬外框。
+  float feather = smoothstep(0.0, 0.12, inset.x) * smoothstep(0.0, 0.12, inset.y);
+  float baseAlpha = ${theme.dark ? '0.14' : '0.12'} * feather;
+  float grid = uStep.x > 0.0 ? max(lineAlpha(p.x, uStep.x, footprint.x), lineAlpha(p.y, uStep.y, footprint.y)) : 0.0;
+  float alpha = max(baseAlpha, grid * 0.22 * feather);
+  if (alpha < 0.002) discard;
+  outColor = vec4(${glslVec3(theme.plane)}, alpha);
   gl_FragDepth = depthOf(p);
 }
 `;
 
 const AXES_VERT = `#version 300 es
-layout(location=0) in vec3 aPos;
-layout(location=1) in vec3 aColor;
+layout(location=0) in vec3 aStart;
+layout(location=1) in vec3 aEnd;
+layout(location=2) in vec3 aColor;
+layout(location=3) in vec3 aStyle;
 uniform mat4 uVP;
-uniform float uBoxR;
+uniform vec2 uRes;
 out vec3 vColor;
+out float vDash;
+out float vOpacity;
+out float vEdge;
+out float vHalfWidth;
 void main() {
+  vec4 a = uVP * vec4(aStart, 1.0);
+  vec4 b = uVP * vec4(aEnd, 1.0);
+  // 先裁剪近端，再求屏幕宽度，避免放大后线段穿过相机时翻转。
+  float nearA = a.z + a.w;
+  float nearB = b.z + b.w;
+  if (max(nearA, nearB) < 0.0) {
+    gl_Position = vec4(0.0, 0.0, -2.0, 1.0);
+    return;
+  }
+  float start = 0.0, end = 1.0;
+  if (nearA < 0.0) { start = nearA / (nearA - nearB); a = mix(a, b, start); }
+  if (nearB < 0.0) { end = nearA / (nearA - nearB); b = mix(a, b, end); }
+  vec2 line = (b.xy / b.w - a.xy / a.w) * uRes;
+  vec2 normal = vec2(-line.y, line.x) / max(length(line), 1e-6);
+  float side = (gl_VertexID & 1) == 0 ? -1.0 : 1.0;
+  bool startVertex = gl_VertexID < 2;
+  vec4 p = startVertex ? a : b;
+  float halfWidth = aStyle.y * 0.5;
+  float pad = halfWidth + 0.85;
+  p.xy += side * normal * (2.0 * pad) / uRes * p.w;
   vColor = aColor;
-  gl_Position = uVP * vec4(aPos * uBoxR, 1.0);
+  vDash = aStyle.x * (startVertex ? start : end);
+  vOpacity = aStyle.z;
+  vEdge = side * pad;
+  vHalfWidth = halfWidth;
+  gl_Position = p;
 }
 `;
 
 const AXES_FRAG = `#version 300 es
 precision highp float;
 in vec3 vColor;
+in float vDash;
+in float vOpacity;
+in float vEdge;
+in float vHalfWidth;
+uniform bool uOccluded;
 out vec4 outColor;
-void main() { outColor = vec4(vColor, 0.9); }
+void main() {
+  if (uOccluded && fract(vDash) >= 0.50) discard;
+  float aa = 1.0 - smoothstep(vHalfWidth - 0.5, vHalfWidth + 0.75, abs(vEdge));
+  if (aa <= 0.005) discard;
+  outColor = vec4(vColor, vOpacity * aa * (uOccluded ? 0.42 : 0.96));
+}
+`;
+
+/** 坐标轴沿线刻度圆点着色器：严格按轴线真实深度参与遮挡测试，任意视角均保持圆润。 */
+const AXIS_TICK_VERT = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aColor;
+uniform mat4 uVP;
+uniform float uSize;
+uniform float uRefDepth;
+out vec3 vColor;
+out float vSize;
+void main() {
+  vec4 p = uVP * vec4(aPos, 1.0);
+  gl_Position = p;
+  float depth = max(p.w, 1e-4);
+  float size = clamp(uSize * uRefDepth / depth, uSize * 0.74, uSize * 1.24);
+  gl_PointSize = size;
+  vColor = aColor;
+  vSize = size;
+}
+`;
+
+const AXIS_TICK_FRAG = `#version 300 es
+precision highp float;
+uniform bool uOccluded;
+in vec3 vColor;
+in float vSize;
+out vec4 outColor;
+void main() {
+  vec2 q = gl_PointCoord - 0.5;
+  float r = length(q);
+  if (r > 0.5) discard;
+  float px = 1.0 / max(vSize, 1.0);
+  float edge = 1.0 - smoothstep(0.5 - px * 1.25, 0.5, r);
+  outColor = vec4(vColor, edge * (uOccluded ? 0.40 : 0.98));
+}
 `;
 
 /** Lattice cells per axis: an N×N×N jittered lattice fills the camera box. */
@@ -1385,11 +1492,113 @@ function ditherOrder(grid: number): Array<[number, number]> {
   return cells.sort((a, b) => a[2] - b[2]).map(([x, y]) => [x, y]);
 }
 
+export interface Frame3D extends Frame {
+  coordinates?: Coordinates3DSpec;
+  referencePlane?: boolean;
+  pixelRatio?: number;
+  previousAxisSteps?: ReadonlyArray<number | undefined>;
+}
+
+/** 浅色主题 XYZ 坐标轴配色（对齐现代科研风调色板：朱红 / 翠绿 / 钴蓝）。 */
+const axisColors: Vec3[] = [
+  [0.851, 0.22, 0.227], // X #D9383A
+  [0.086, 0.541, 0.29], // Y #168A4A
+  [0.114, 0.357, 0.839], // Z #1D5BD6
+];
+/** 深色主题 XYZ 坐标轴配色。 */
+const axisColorsDark: Vec3[] = [
+  [0.949, 0.427, 0.427], // X #F26D6D
+  [0.29, 0.871, 0.502], // Y #4ADE80
+  [0.376, 0.647, 0.98], // Z #60A5FA
+];
+
+/** 返回轴线在相机视锥中的参数区间，包含穿过近裁剪面的轴线。 */
+function visibleSegment(vp: Mat4, start: Vec3, end: Vec3): [number, number] | null {
+  const transform = (p: Vec3) => [0, 1, 2, 3].map(i => vp[i] * p[0] + vp[i + 4] * p[1] + vp[i + 8] * p[2] + vp[i + 12]);
+  const a = transform(start);
+  const b = transform(end);
+  let first = 0;
+  let last = 1;
+  for (let i = 0; i < 3; i++) {
+    for (const sign of [-1, 1]) {
+      const d0 = a[3] + sign * a[i];
+      const d1 = b[3] + sign * b[i];
+      if (d0 < 0 && d1 < 0) return null;
+      if (d0 < 0) first = Math.max(first, d0 / (d0 - d1));
+      if (d1 < 0) last = Math.min(last, d0 / (d0 - d1));
+    }
+  }
+  return first < last ? [first, last] : null;
+}
+
+const TICK_PIXELS = 36;
+const MAX_AXIS_TICKS = 80;
+
+function automaticStep(unitsPerPixel: number, previous: number | undefined): number {
+  const step = niceSpacing(unitsPerPixel, TICK_PIXELS).major;
+  if (previous === undefined) return step;
+  // 留出切换余量。缓慢来回移动时，刻度不会在两个档位间反复切换。
+  if (step < previous && step / unitsPerPixel < TICK_PIXELS * 1.12) return previous;
+  if (step > previous && previous / unitsPerPixel > TICK_PIXELS * 0.88) return previous;
+  return step;
+}
+
+export function axisLayout(frame: Frame3D, bounds: Box3D, index: number, vp: Mat4, w: number, h: number) {
+  const name = axes3D[index];
+  const [lo, hi] = axisRange3D(frame.coordinates, name);
+  const base = bounds.lo.map((a, i) => Math.min(bounds.hi[i], Math.max(a, 0))) as Vec3;
+  const point = (value: number): Vec3 => {
+    const p: Vec3 = [...base];
+    p[index] = value;
+    return p;
+  };
+  const visible = visibleSegment(vp, point(lo), point(hi));
+  const toValue = (t: number) => lo + (hi - lo) * t;
+  // 用可见轴线中部的投影估算屏幕比例，避免透视下近端把刻度挤到远端。
+  const [from, to] = visible ? visible.map(toValue) : [lo, hi];
+  const inset = (to - from) * 0.25;
+  const a = visible && projectToScreen(vp, point(from + inset), w, h);
+  const b = visible && projectToScreen(vp, point(to - inset), w, h);
+  const pixels = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
+  const fixed = frame.coordinates?.steps?.[name];
+  const step =
+    fixed ??
+    (pixels >= 1 && inset > 0
+      ? automaticStep((2 * inset) / pixels, frame.previousAxisSteps?.[index])
+      : niceSpacing((hi - lo) / 6, 1).major);
+  const ticks: number[] = [];
+  if (visible && pixels >= 1) {
+    // 只生成画面内的刻度。AI 指定的间隔在过密时以固定倍数抽样。
+    const span = fixed === undefined ? to - from : hi - lo;
+    const spacing = step * Math.max(1, Math.ceil(span / step / MAX_AXIS_TICKS));
+    const first = Math.ceil(from / spacing - 1e-8);
+    const last = Math.floor(to / spacing + 1e-8);
+    for (let i = 0; i <= Math.min(MAX_AXIS_TICKS, last - first); i++) ticks.push((first + i) * spacing);
+  }
+  return {
+    name,
+    lo,
+    hi,
+    point,
+    ticks,
+    step,
+    autoStep: fixed === undefined ? step : undefined,
+    color: (theme.dark ? axisColorsDark : axisColors)[index],
+  };
+}
+
+type AxisLayout = ReturnType<typeof axisLayout>;
+
 export class Renderer3D {
   private geometry: RetainedGeometry;
   private cache: ProgramCache;
   private axesProgram: WebGLProgram;
   private axesVao: WebGLVertexArrayObject;
+  private axesBuffer: WebGLBuffer;
+  private axisTicksProgram: WebGLProgram;
+  private axisTicksVao: WebGLVertexArrayObject;
+  private axisTicksBuffer: WebGLBuffer;
+  private axesLabels: AxisLabels3D;
   private lineProgram: WebGLProgram;
   private pointProgram: WebGLProgram;
   private tubeProgram: WebGLProgram;
@@ -1422,6 +1631,8 @@ export class Renderer3D {
     this.geometry = new RetainedGeometry(gl);
     this.cache = new ProgramCache(gl);
     this.axesProgram = compileProgram(gl, AXES_VERT, AXES_FRAG);
+    this.axisTicksProgram = compileProgram(gl, AXIS_TICK_VERT, AXIS_TICK_FRAG);
+    this.axesLabels = new AxisLabels3D(gl);
     this.lineProgram = compileProgram(gl, LINE_VERT, LINE_FRAG);
     this.pointProgram = compileProgram(gl, POINT_VERT, POINT_FRAG);
     this.dynVao = gl.createVertexArray()!;
@@ -1531,18 +1742,20 @@ export class Renderer3D {
     gl.bindVertexArray(null);
     this.initStreamlineSeeds();
     this.axesVao = gl.createVertexArray()!;
-    const axes = new Float32Array([
-      // x axis: red-ish
-      -1, 0, 0, 0.75, 0.3, 0.3, 1, 0, 0, 0.75, 0.3, 0.3,
-      // y axis: green-ish
-      0, -1, 0, 0.3, 0.65, 0.3, 0, 1, 0, 0.3, 0.65, 0.3,
-      // z axis: blue-ish
-      0, 0, -1, 0.3, 0.4, 0.8, 0, 0, 1, 0.3, 0.4, 0.8,
-    ]);
     gl.bindVertexArray(this.axesVao);
-    const buf = gl.createBuffer()!;
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, axes, gl.STATIC_DRAW);
+    this.axesBuffer = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.axesBuffer);
+    for (let i = 0; i < 4; i++) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 48, 12 * i);
+      gl.vertexAttribDivisor(i, 1);
+    }
+    gl.bindVertexArray(null);
+
+    this.axisTicksVao = gl.createVertexArray()!;
+    this.axisTicksBuffer = gl.createBuffer()!;
+    gl.bindVertexArray(this.axisTicksVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.axisTicksBuffer);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
     gl.enableVertexAttribArray(1);
@@ -1588,11 +1801,14 @@ export class Renderer3D {
     gl.bindVertexArray(null);
   }
 
-  render(cam: Camera3D, scene: Scene3D, time = 0, env: Record<string, number> = {}, frame: Frame = {}): void {
+  render(cam: Camera3D, scene: Scene3D, time = 0, env: Record<string, number> = {}, frame: Frame3D = {}) {
     const surfaces = scene.implicits;
     const { gl } = this;
     const { x: ox, y: oy, w, h } = frame.vp ?? { x: 0, y: 0, w: gl.drawingBufferWidth, h: gl.drawingBufferHeight };
-    const grid = frame.grid ?? 'on';
+    const grid = frame.grid ?? 'axes';
+    const coordinates = frame.coordinates;
+    const bounds = bounds3D(coordinates);
+    const showGrid = coordinates?.grid ?? grid === 'on';
     gl.viewport(ox, oy, w, h);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -1602,6 +1818,8 @@ export class Renderer3D {
 
     const { vp, invVp, eye } = cameraMatrices(cam, w / h);
     const boxR = cameraBoxR(cam);
+    const dpr = frame.pixelRatio ?? 1;
+    const axes = axes3D.map((_, i) => axisLayout(frame, bounds, i, vp, w / dpr, h / dpr));
 
     const setCommon = (prog: WebGLProgram) => {
       gl.useProgram(prog);
@@ -1614,6 +1832,14 @@ export class Renderer3D {
       if (origin) gl.uniform2f(origin, ox, oy);
       const box = gl.getUniformLocation(prog, 'uBoxR');
       if (box) gl.uniform1f(box, boxR);
+      const boxLo = gl.getUniformLocation(prog, 'uBoxLo');
+      if (boxLo) gl.uniform3fv(boxLo, bounds.lo);
+      const boxHi = gl.getUniformLocation(prog, 'uBoxHi');
+      if (boxHi) gl.uniform3fv(boxHi, bounds.hi);
+      const clip = gl.getUniformLocation(prog, 'uClipSurface');
+      if (clip) gl.uniform1i(clip, coordinates?.bounds ? 1 : 0);
+      const surfaceGrid = gl.getUniformLocation(prog, 'uSurfaceGrid');
+      if (surfaceGrid) gl.uniform1i(surfaceGrid, showGrid ? 1 : 0);
       const tLoc = gl.getUniformLocation(prog, 't');
       if (tLoc) gl.uniform1f(tLoc, time);
     };
@@ -1624,12 +1850,71 @@ export class Renderer3D {
       }
     };
 
-    // Axes lines.
-    if (grid !== 'off') {
+    // 轴线、实心圆锥箭头和沿轴圆点刻度走深度测试，曲面可遮挡它们并呈现虚线/淡化穿透效果。
+    let axisSegmentCount = 0;
+    let axisTickCount = 0;
+    const axisCones: Array<{ color: Vec3; instance: Float32Array }> = [];
+    const axisArrowLens: number[] = [0, 0, 0];
+    const drawAxes = (occluded: boolean) => {
       setCommon(this.axesProgram);
+      gl.uniform1i(gl.getUniformLocation(this.axesProgram, 'uOccluded'), occluded ? 1 : 0);
       gl.bindVertexArray(this.axesVao);
-      gl.drawArrays(gl.LINES, 0, 6);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, axisSegmentCount);
+      if (axisTickCount) {
+        setCommon(this.axisTicksProgram);
+        gl.uniform1i(gl.getUniformLocation(this.axisTicksProgram, 'uOccluded'), occluded ? 1 : 0);
+        gl.uniform1f(gl.getUniformLocation(this.axisTicksProgram, 'uSize'), 5.4 * dpr);
+        gl.uniform1f(gl.getUniformLocation(this.axisTicksProgram, 'uRefDepth'), cam.radius);
+        gl.bindVertexArray(this.axisTicksVao);
+        gl.drawArrays(gl.POINTS, 0, axisTickCount);
+      }
+      if (axisCones.length) {
+        setCommon(this.coneProgram);
+        gl.uniform3f(gl.getUniformLocation(this.coneProgram, 'uEye'), ...eye);
+        gl.uniform1f(gl.getUniformLocation(this.coneProgram, 'uAlpha'), occluded ? 0.38 : 1);
+        gl.bindVertexArray(this.coneVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.coneInstBuf);
+        gl.enable(gl.CULL_FACE);
+        for (const cone of axisCones) {
+          gl.uniform3f(gl.getUniformLocation(this.coneProgram, 'uColor'), ...cone.color);
+          gl.bufferData(gl.ARRAY_BUFFER, cone.instance, gl.DYNAMIC_DRAW);
+          gl.drawElementsInstanced(gl.TRIANGLES, this.coneIndexCount, gl.UNSIGNED_SHORT, 0, 1);
+        }
+        gl.disable(gl.CULL_FACE);
+      }
       gl.bindVertexArray(null);
+    };
+    if (grid !== 'off') {
+      const vertices: number[] = [];
+      const tickVertices: number[] = [];
+      axes.forEach(({ lo, hi, point, color, ticks }, i) => {
+        const segment = (a: Vec3, b: Vec3, dash = 0, width = 2.0, opacity = 1) =>
+          vertices.push(...a, ...b, ...color, dash, width * dpr, opacity);
+        const arrowLen = Math.min(0.085 * (hi - lo), (19 * cam.radius * dpr) / h);
+        axisArrowLens[i] = arrowLen;
+        const shaftEnd = Math.max(lo, hi - arrowLen);
+        segment(point(lo), point(shaftEnd), Math.min(1e4, ((shaftEnd - lo) * h) / (12 * cam.radius)));
+        if (arrowLen > 1e-6) {
+          const tip = point(hi);
+          const dir: Vec3 = [i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0];
+          axisCones.push({
+            color,
+            instance: new Float32Array([...tip, ...dir, arrowLen * 0.32, arrowLen]),
+          });
+        }
+        for (const tick of ticks) {
+          if (Math.abs(tick) < 1e-12 || tick > hi - arrowLen * 1.1) continue;
+          tickVertices.push(...point(tick), ...color);
+        }
+      });
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.axesBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.DYNAMIC_DRAW);
+      axisSegmentCount = vertices.length / 12;
+      if (tickVertices.length) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.axisTicksBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(tickVertices), gl.DYNAMIC_DRAW);
+        axisTickCount = tickVertices.length / 6;
+      }
     }
 
     let surfaceState: SurfaceState | undefined;
@@ -1660,7 +1945,8 @@ export class Renderer3D {
       // none of it (a hover, an edit to another row) reuses them as drawn.
       const key = JSON.stringify([
         Array.from(vp),
-        boxR,
+        bounds,
+        showGrid,
         w,
         h,
         surfaces.map(s => [
@@ -1809,6 +2095,7 @@ export class Renderer3D {
         setCommon(this.coneProgram);
         gl.uniform3f(gl.getUniformLocation(this.coneProgram, 'uColor'), ...c.color);
         gl.uniform3f(gl.getUniformLocation(this.coneProgram, 'uEye'), ...eye);
+        gl.uniform1f(gl.getUniformLocation(this.coneProgram, 'uAlpha'), 1);
         gl.bindVertexArray(this.coneVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, this.coneInstBuf);
         gl.bufferData(gl.ARRAY_BUFFER, cones.instances, gl.DYNAMIC_DRAW);
@@ -1835,6 +2122,8 @@ export class Renderer3D {
       // cloud is not 10 000 draws (see POINT_VERT for the two passes).
       setCommon(this.pointProgram);
       gl.uniform3f(gl.getUniformLocation(this.pointProgram, 'uEye'), ...eye);
+      const rimColor: Vec3 = theme.dark ? theme.bg : [1, 1, 1];
+      gl.uniform3f(gl.getUniformLocation(this.pointProgram, 'uRimColor'), ...rimColor);
       const liftK = (POINT_LIFT * Math.tan(FOV / 2)) / h;
       gl.uniform1f(gl.getUniformLocation(this.pointProgram, 'uLiftK'), Number.isFinite(liftK) ? liftK : 0);
       // Framebuffer pixels per world unit, times the depth.
@@ -1962,19 +2251,87 @@ export class Renderer3D {
       gl.depthMask(true);
     }
 
-    // Reference grid plane at z=0, last and without writing depth so its
-    // translucent lines never occlude surfaces.
-    if (grid === 'on') {
-      const spacing = niceSpacing(boxR / 300, 60);
+    // 参考平面参与深度测试，只给位于它后方的曲面加一层淡灰色。
+    if ((frame.referencePlane ?? grid !== 'off') && bounds.lo[2] <= 0 && bounds.hi[2] >= 0) {
       const plane = this.cache.get(QUAD_VERT, planeFrag());
       setCommon(plane);
-      gl.uniform1f(gl.getUniformLocation(plane, 'uMajor'), spacing.major);
-      gl.uniform1f(gl.getUniformLocation(plane, 'uMinor'), spacing.minor);
+      gl.uniform2f(gl.getUniformLocation(plane, 'uStep'), showGrid ? axes[0].step : 0, showGrid ? axes[1].step : 0);
       gl.depthMask(false);
       this.quad.draw();
       gl.depthMask(true);
     }
     drawClouds(false);
+    if (axisSegmentCount) {
+      // 轴和数字放到曲面之后绘制，用同一深度缓冲区区分前后。
+      gl.depthMask(false);
+      drawAxes(false);
+      gl.depthFunc(gl.GREATER);
+      drawAxes(true);
+      gl.depthFunc(gl.LEQUAL);
+      this.drawAxisLabels(vp, axes, axisArrowLens, w / dpr, h / dpr);
+      gl.depthMask(true);
+    }
+    return { vp, axes };
+  }
+
+  private drawAxisLabels(vp: Mat4, axes: AxisLayout[], arrowLens: number[], w: number, h: number): void {
+    const labels: Array<AxisLabel & { width: number }> = [];
+    const label = (text: string, p: Vec3, color: Vec3, dx: number, dy: number) => {
+      const at = projectToScreen(vp, p, w, h);
+      if (!at) return;
+      const [x, y] = [at[0] + dx, at[1] + dy];
+      const width = this.axesLabels.width(text) + 4;
+      if (x < width / 2 || x > w - width / 2 || y < 8 || y > h - 8) return;
+      if (labels.some(a => Math.abs(a.y - y) < 14 && Math.abs(a.x - x) < (a.width + width) / 2)) return;
+      const depth = (vp[2] * p[0] + vp[6] * p[1] + vp[10] * p[2] + vp[14]) / viewDepth(vp, p);
+      if (depth < -1 || depth > 1) return;
+      labels.push({ text, x, y, depth, color, width });
+    };
+    axes.forEach(({ name, lo, hi, point, color }, i) => {
+      const arrowLen = arrowLens[i] ?? 0;
+      const tip = point(hi + arrowLen * 0.22);
+      const a = projectToScreen(vp, point(lo), w, h);
+      const b = projectToScreen(vp, point(hi), w, h);
+      let dx = 11;
+      let dy = -8;
+      if (a && b) {
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (len > 2) {
+          dx = ((b[0] - a[0]) / len) * 9 + (name === 'z' ? 8 : 0);
+          dy = ((b[1] - a[1]) / len) * 9 + (name === 'z' ? 4 : -4);
+        }
+      }
+      label(name, tip, color, dx, dy);
+    });
+    axes.forEach(({ ticks, lo, hi, point, color, name }, i) => {
+      const arrowLen = arrowLens[i] ?? 0;
+      // 保持与坐标轴一致的同色系高清晰度文字，浅色模式下轻微压深以提升印刷对比度。
+      const ink = (theme.dark ? color : color.map(c => c * 0.88)) as Vec3;
+      let ox = name === 'z' ? -14 : 0;
+      let oy = name === 'z' ? 0 : 13;
+      if (name !== 'z') {
+        const a = projectToScreen(vp, point(lo), w, h);
+        const b = projectToScreen(vp, point(hi), w, h);
+        if (a && b) {
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (len > 2) {
+            let nx = -(b[1] - a[1]) / len;
+            let ny = (b[0] - a[0]) / len;
+            if (ny < 0) {
+              nx = -nx;
+              ny = -ny;
+            }
+            ox = nx * 13;
+            oy = ny * 13;
+          }
+        }
+      }
+      for (const tick of ticks) {
+        if (Math.abs(tick) < 1e-12 || tick > hi - arrowLen * 1.1) continue;
+        label(String(Number(tick.toPrecision(8))), point(tick), ink, ox, oy);
+      }
+    });
+    this.axesLabels.draw(labels, w, h, theme.bg);
   }
 
   /**
@@ -2200,57 +2557,31 @@ export class Renderer3D {
   }
 }
 
-/** Project axis-end labels (x, y, z) onto the overlay canvas. */
+/** 在覆盖层绘制图中的点名和自定义标签。 */
 export function drawLabels3D(
   ctx: CanvasRenderingContext2D,
   cam: Camera3D,
   dpr: number,
+  vp: Mat4,
   points: Scene3D['points'] = [],
   texts: NonNullable<Scene3D['texts']> = [],
   box?: OverlayBox,
-  axes = true,
 ): void {
   const { w, h } = beginOverlay(ctx, dpr, box);
-  const { vp } = cameraMatrices(cam, w / h);
-  const boxR = cameraBoxR(cam);
+  const css = (color: Vec3) => `rgb(${color.map(c => Math.round(c * 255)).join(',')})`;
   ctx.font = 'italic 13px ui-sans-serif, system-ui';
-  const axisLabels: Array<[string, number[], string]> = [
-    ['x', [boxR * 1.04, 0, 0], '#a44'],
-    ['y', [0, boxR * 1.04, 0], '#4a4'],
-    ['z', [0, 0, boxR * 1.04], '#46a'],
-  ];
-  const labels: Array<[string, number[], string, boolean?]> = [
-    ...(axes ? axisLabels : []),
-    ...points
-      .filter(p => p.label)
-      .map(
-        p =>
-          [p.label!, p.pos, `rgb(${p.color.map(c => Math.round(c * 255)).join(',')})`, true] as [
-            string,
-            number[],
-            string,
-            boolean,
-          ],
-      ),
-  ];
-  for (const [text, p, color, dot] of labels) {
-    const at = projectToScreen(vp, p, w, h);
+  for (const { pos, label, color } of points) {
+    if (!label) continue;
+    const at = projectToScreen(vp, pos, w, h);
     if (!at) continue;
-    // Clear of the dot, which grows nearer the eye (see POINT_VERT): 7px
-    // beside one of POINT_PX at the target distance.
-    let off = 7;
-    if (dot) {
-      const depth = viewDepth(vp, p);
-      off = 7 * Math.min(Math.max(cam.radius / depth, 0.6), POINT_MAX_PX / POINT_PX);
-    }
-    ctx.fillStyle = color;
-    ctx.fillText(text, at[0] + off, at[1] - off);
+    const depth = viewDepth(vp, pos);
+    const off = 7 * Math.min(Math.max(cam.radius / depth, 0.6), POINT_MAX_PX / POINT_PX);
+    ctx.fillStyle = css(color);
+    ctx.fillText(label, at[0] + off, at[1] - off);
   }
   for (const { pos, text, color } of texts) {
     const at = projectToScreen(vp, pos, w, h);
-    if (!at) continue;
-    const css = `rgb(${color.map(c => Math.round(c * 255)).join(',')})`;
-    drawTextLabel(ctx, text, at[0], at[1], css);
+    if (at) drawTextLabel(ctx, text, at[0], at[1], css(color));
   }
   ctx.restore();
 }

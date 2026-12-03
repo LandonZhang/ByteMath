@@ -65,6 +65,16 @@ try {
     state.traceResults = [];
     state.renderFrames = 0;
     state.workersTerminated = 0;
+    const drawArrays = WebGL2RenderingContext.prototype.drawArrays;
+    WebGL2RenderingContext.prototype.drawArrays = function (...args) {
+      if (state.axisDepthPasses && args[0] === this.TRIANGLES) {
+        const program = this.getParameter(this.CURRENT_PROGRAM);
+        if (program && this.getUniformLocation(program, 'uGlyphs')) {
+          state.axisDepthPasses.add(this.getParameter(this.DEPTH_FUNC));
+        }
+      }
+      return drawArrays.apply(this, args);
+    };
     const clear = WebGL2RenderingContext.prototype.clear;
     WebGL2RenderingContext.prototype.clear = function (mask: number) {
       state.renderFrames++;
@@ -461,6 +471,67 @@ try {
   assert.equal(sphereState.panels[0].mode, '3d');
   assert.equal(sphereState.panels[0].camera.target.length, 3);
   assert.ok(await frame.locator('#app-reset').isHidden(), 'Reset stays hidden when the graph matches the original');
+
+  const saddle = await rpc('tools/call', { name: 'show_graph', arguments: { equations: ['z = x^2 - y^2'] } });
+  await page.evaluate(value => (window as any).sendResult(value), saddle);
+  await frame.locator('.eq-line').filter({ hasText: 'z = x^2 - y^2' }).waitFor();
+  assert.equal(await frame.getByRole('button', { name: '三维坐标' }).count(), 0);
+  await frame.evaluate(() => ((window as any).axisDepthPasses = new Set()));
+  await page.evaluate(() => (window as any).sendContext({ theme: 'dark' }));
+  await frame.waitForFunction(
+    () =>
+      document.documentElement.dataset.theme === 'dark' &&
+      (window as any).axisDepthPasses.has(WebGL2RenderingContext.LEQUAL) &&
+      (window as any).axisDepthPasses.has(WebGL2RenderingContext.GREATER),
+  );
+  await frame.evaluate(() => delete (window as any).axisDepthPasses);
+  await page.locator('iframe').screenshot({ path: '/tmp/bytemath-3d-muted-default.png' });
+
+  const snapshot = async () => {
+    await attachGraph.click();
+    await frame.getByText('已附上当前图，可以在对话中继续提问。').waitFor();
+    return page.evaluate(
+      () =>
+        (window as any).messages
+          .filter((m: any) => m.method === 'ui/update-model-context' && m.params.structuredContent.graph_snapshot)
+          .at(-1).params.structuredContent.graph_snapshot,
+    );
+  };
+  const wide3D = await snapshot();
+  assert.deepEqual(wide3D.panels[0].coordinate_bounds, { lo: [-3, -3, -3], hi: [3, 3, 3] });
+  const pointer = { x: canvas.x + canvas.width * 0.6, y: canvas.y + canvas.height * 0.48 };
+  await page.mouse.move(pointer.x, pointer.y);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, -60);
+  const zoomed3D = await snapshot();
+  assert.ok(zoomed3D.panels[0].camera.radius < wide3D.panels[0].camera.radius);
+  assert.deepEqual(zoomed3D.panels[0].coordinate_bounds, wide3D.panels[0].coordinate_bounds);
+  await page.locator('iframe').screenshot({ path: '/tmp/bytemath-3d-muted-zoom.png' });
+
+  await page.mouse.move(pointer.x, pointer.y);
+  for (let i = 0; i < 8; i++) await page.mouse.wheel(0, 60);
+  await page.mouse.down();
+  await page.mouse.move(pointer.x - 127, pointer.y - 66, { steps: 8 });
+  await page.mouse.up();
+  const rotated3D = await snapshot();
+  assert.ok(Math.abs(rotated3D.panels[0].camera.theta) < 0.1);
+  assert.deepEqual(rotated3D.panels[0].coordinate_bounds, wide3D.panels[0].coordinate_bounds);
+
+  const axesRow = 'axes3d(x = -3..2, x_axis = -4..4, z_step = 0.5, plane = off, grid = on)';
+  const custom = await rpc('tools/call', {
+    name: 'show_graph',
+    arguments: { equations: ['z = x^2 - y^2', axesRow] },
+  });
+  assert.equal(custom.structuredContent.valid, true);
+  await page.evaluate(value => (window as any).sendResult(value), custom);
+  await frame.locator('.eq-line').filter({ hasText: axesRow }).waitFor();
+  const configured = await snapshot();
+  assert.deepEqual(configured.panels[0].coordinate_bounds, { lo: [-3, -3, -3], hi: [2, 3, 3] });
+  assert.deepEqual(configured.panels[0].camera.target, [-0.5, 0, 0]);
+  assert.equal(configured.equations[1], axesRow);
+  await page.setViewportSize({ width: 390, height: 700 });
+  assert.equal(await frame.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await page.evaluate(() => (window as any).sendContext({ theme: 'light' }));
+  await page.setViewportSize({ width: 900, height: 700 });
   // Worker-backed coordinate curve: proves blob worker creation works from
   // the foreign sandbox origin, not only ordinary 2D/3D shader rendering.
   const workerCreated = page.waitForEvent('worker');

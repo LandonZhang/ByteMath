@@ -115,6 +115,7 @@ import { axisMapping, type AxisMaps, shownRange, toScreen, toScreenOrEdge } from
 import { type PlaneMap, planeIn, planeWorldBox, type ScreenBox, planeInverse } from '../lib/plane-map.ts';
 import EmbeddedTraceWorker from './trace-worker.ts?worker&inline';
 import type { Frame } from './gl.ts';
+import { bounds3D, type Vec3 } from '../lib/coordinates3d.ts';
 import {
   type Overlay2D,
   type Cells2D,
@@ -414,6 +415,14 @@ function applyViewportRows() {
     if (!cRow) {
       p.appliedCameraText = null;
       p.spin = 0;
+      const bounds = p.coordinates3D?.bounds;
+      const key = bounds ? JSON.stringify(bounds3D(p.coordinates3D)) : undefined;
+      if (key !== p.fitted3DBounds) {
+        p.fitted3DBounds = key;
+        const { lo, hi } = bounds3D(p.coordinates3D);
+        p.camera.target = lo.map((value, i) => (value + hi[i]) / 2) as Vec3;
+        p.camera.radius = key ? Math.hypot(...hi.map((value, i) => (value - lo[i]) / 2)) * 3.2 : defaultCamera().radius;
+      }
     } else if (cRow.text !== p.appliedCameraText && cRow.viewSpec!.kind === 'camera') {
       p.appliedCameraText = cRow.text;
       const c = cRow.viewSpec!;
@@ -472,6 +481,8 @@ export function resetViewport() {
   movedPanels.clear();
   for (const p of panels) {
     p.appliedViewText = p.appliedCameraText = null;
+    p.fitted3DBounds = undefined;
+    p.axisSteps3D = undefined;
     p.view.cx = 0;
     p.view.cy = 0;
     delete p.view.ratio;
@@ -1431,7 +1442,9 @@ export function render(time = graphTime()) {
           : 'on'
       : graphs
         ? 'off'
-        : 'on';
+        : panel.mode === '3d'
+          ? 'axes'
+          : 'on';
     const maps = panelMaps(panel);
     const frame: Frame = {
       vp: { x: r.x, y: canvas.height - r.y - r.h, w: r.w, h: r.h },
@@ -1819,8 +1832,16 @@ export function render(time = graphTime()) {
           if (set) grabs.push({ key: `def${eq.id}`, x: px, y: py, edits: true, set });
         }
       panel.surfaceDots = dots;
-      r3d.render(app.camera, scene, time, app.constEnv, frame);
-      drawLabels3D(overlayCtx, app.camera, dpr, scene.points, scene.texts, box, frame.grid !== 'off');
+      const frame3D = {
+        ...frame,
+        coordinates: panel.coordinates3D,
+        referencePlane: panel.coordinates3D?.plane ?? (!panel.grid || frame.grid === 'on'),
+        pixelRatio: dpr,
+        previousAxisSteps: panel.axisSteps3D,
+      };
+      const projection = r3d.render(app.camera, scene, time, app.constEnv, frame3D);
+      panel.axisSteps3D = projection.axes.map(axis => axis.autoStep);
+      drawLabels3D(overlayCtx, app.camera, dpr, projection.vp, scene.points, scene.texts, box);
       drawHoverMarker(dpr);
     } else {
       const layers: Required<Layers2D> = {

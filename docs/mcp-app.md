@@ -1,7 +1,7 @@
 # Equation.io in MCP Apps hosts
 
 `show_graph` returns validated equations and share links with an MCP Apps UI
-resource (`ui://equation/graph-v6.html`). The UI reuses the website's editor and
+resource (`ui://equation/graph-v9.html`). The UI reuses the website's editor and
 WebGL renderer. `encode_graph_url` and `decode_graph_url` remain data-only tools.
 No API key, account, or OpenAI API calls are needed by the server.
 
@@ -25,6 +25,10 @@ for the matching original result. Graphs still have shareable URLs.
 ### Agent 在出图前试画
 
 本地开发服务提供 `render_graph_preview`。传入与 `show_graph` 相同的完整表达式列表，滑块和视角通过 `a = 2`、`view(...)` 或 `camera(...)` 行设置。后台 Chromium 运行同一个图表界面，返回 PNG 图片内容块及 `graph_snapshot`。发现无效表达式时先返回逐行错误。Agent 可看图、调整输入和重试，选定后只用一次 `show_graph` 打开交互图。
+
+### 三维坐标
+
+AI 可向 `show_graph` 和 `render_graph_preview` 提交 `axes3d(...)`，例如 `axes3d(x = -2..2, y = -2..2, z = -3..3, x_axis = -3..3, z_step = 1)`。省略的刻度间隔按各轴的屏幕投影自动调整，缩放和旋转时绘制范围保持固定。浅灰 xOy 平面默认显示，网格默认关闭。快照的 `coordinate_bounds` 记录三维坐标范围，`camera` 记录实际观察视角。
 
 运行 `PORT=5173 pnpm web` 即可启用本地预览。开发服务使用 Playwright 安装的 Chromium 或本机 Google Chrome。预览不需要远端浏览器服务。生产构建目前不注册此工具。
 

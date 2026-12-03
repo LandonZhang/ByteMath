@@ -5,6 +5,7 @@ import {
   type McpUiHostContext,
 } from '@modelcontextprotocol/ext-apps';
 import { encodePayload } from '../lib/link.ts';
+import type { Box3D } from '../lib/coordinates3d.ts';
 import type { Camera3D } from './render3d.ts';
 import { setHostTheme } from './theme.ts';
 
@@ -17,7 +18,7 @@ interface GraphSnapshotState {
   panels: Array<
     { rect: { x: number; y: number; w: number; h: number } } & (
       | { mode: '2d'; x_range: number[]; y_range: number[] }
-      | { mode: '3d'; camera: Camera3D }
+      | { mode: '3d'; camera: Camera3D; coordinate_bounds: Box3D }
     )
   >;
 }
