@@ -100,9 +100,8 @@ const ENCODE_RESULT: ObjectSchema & { properties: Record<string, JsonSchema> } =
   additionalProperties: false,
 };
 
-// Kept deliberately short: a client is known to truncate long tool
-// descriptions (the old inline syntax manual was cut mid-sentence), so this
-// names every capability and defers the actual syntax to the resource below.
+// Kept concise and capability-focused so clients never truncate tool descriptions;
+// rich workflow and syntax guidance belongs in the companion ByteMath skill.
 const ENCODE_TOOL: McpTool = {
   name: 'encode_graph_url',
   title: 'Create a graph link',
@@ -113,11 +112,8 @@ const ENCODE_TOOL: McpTool = {
     destructiveHint: false,
     idempotentHint: true,
   },
-  description: `Build an equation.io graph link, validating every row with the app's parser. Pass the COMPLETE graph in "equations": a flat array of strings, one equation or definition per string, in display order — when editing an existing graph (see decode_graph_url), include unchanged rows too.
-
-Rows can be: equations and inequalities in x,y (curves, regions; z makes it 3D), bare expressions in x, y (scalar fields — a curve is written y = f(x); complex plots via w), points (rows report "draggable"), parametric tuples in u,v — and definitions: "a = 2" (a draggable slider), "f(x) = x^3 - a x", coordinate fields like "r = sqrt(x^2+y^2)" for polar. t animates. Also derivatives d/dx, integrals int[a..b] f dx, sums sum[n=1..N], domain()/conformal()/iter() for complex plots, rgb()/hsl()/oklch() color fields, y' = … slope fields, random variables "X ~ Normal(m, s)"/"P(0<X<2)"/"E(X^2)", and "view(x = -5..5, y = -2..2)"/"camera(theta, phi)" framing rows. That is a menu, not the syntax: before your first non-trivial graph, read the "syntax" MCP resource (also at https://equation.io/llms.txt).
-
-The result returns text and structured data only. "rows" gives each equation's validation result: status "ok" with its kind, or "error" with the parser message. The link is usable only once every row is "ok". Give users the share_url (it unfurls to a link card in chat apps); url is the equivalent #-fragment form. No image is attached to the tool response.`,
+  description:
+    'Validate a complete ByteMath graph and build shareable links without opening an interactive widget. Pass the COMPLETE graph in "equations": a flat array of strings, one equation, definition, label, framing row (view, camera, axes3d), or split divider (---) per string, preserving unchanged rows when editing. Supports 2D/3D curves, regions, surfaces, symbolic calculus and vector calculus (d/dx, int, grad, div, curl, hessian), geometry, matrices, ODEs/simulations, complex plots, probability, and Fourier analysis. Returns per-row validation ("ok" or "error"), share_url, and url; no image is returned.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -145,11 +141,11 @@ const DECODE_TOOL: McpTool = {
     idempotentHint: true,
   },
   description:
-    'Decode an equation.io link (either the #-fragment form or the /g/ share form) into its list of equation rows, so you can edit them and build a new link with encode_graph_url. The rows use the equation.io syntax documented in the "syntax" MCP resource (also at https://equation.io/llms.txt).',
+    'Decode a ByteMath graph URL (/g/... or /#...) into its "equations" array so you can inspect or modify rows and resubmit the complete graph with show_graph, render_graph_preview, or encode_graph_url.',
   inputSchema: {
     type: 'object',
     properties: {
-      url: { type: 'string', description: 'An equation.io graph URL.' },
+      url: { type: 'string', description: 'A ByteMath graph URL (/g/... or /#...).' },
     },
     required: ['url'],
   },
@@ -183,7 +179,7 @@ const SHOW_GRAPH_TOOL: McpTool = {
     idempotentHint: true,
   },
   description:
-    'Display an interactive equation.io graph inside the conversation, with editable equations, sliders, pan/zoom, and 3D rotation. Use when the user asks to see or explore a graph. Pass the COMPLETE graph as "equations", one equation or definition per string, preserving unchanged rows when editing. For a slider use "a = 2" then "y = a sin(x)". For advanced syntax read the "syntax" resource (https://equation.io/llms.txt). Returns per-row validation and share links; a row with status "error" is not drawn until its text is corrected and the graph resubmitted. Use encode_graph_url for validation or link-only requests (including share-link preview notes). In clients without UI support, provide share_url.',
+    'Display an interactive ByteMath 2D/3D graph widget inside the conversation, supporting live equation editing, sliders, draggable 2D points, pan/zoom, 3D orbit, bidirectional highlighting, PNG export, and user-attached graph snapshots. Pass the COMPLETE graph in "equations" (one statement per string), including definitions, framing rows (view, camera, axes3d), labels, or split dividers (---), preserving unchanged rows when editing. Returns per-row validation and share links; rows with status "error" are not drawn until fixed and resubmitted. Use encode_graph_url for validation or link-only requests. In clients without UI support, share share_url.',
   outputSchema: {
     ...ENCODE_RESULT,
     properties: showGraphOutputProperties,
@@ -203,7 +199,7 @@ const PREVIEW_TOOL: McpTool = {
     idempotentHint: true,
   },
   description:
-    'Render a draft graph to a PNG for visual inspection without opening an interactive widget. Send the same complete equations array as show_graph, including slider definitions and optional view(...) or camera(...) rows. Inspect the PNG and the actual view in graph_snapshot, revise the equations as needed, and call show_graph once with the chosen equations. Invalid rows are reported before rendering.',
+    'Render a draft ByteMath graph to a PNG for visual inspection without opening an interactive widget. Send the same complete "equations" array as show_graph, including sliders and optional view(...), camera(...), or axes3d(...) rows. Inspect the rendered PNG and graph_snapshot (actual bounds, camera, coordinate_bounds, parameters), revise as needed, and call show_graph once with the final equations. Invalid rows are reported before rendering.',
   inputSchema: ENCODE_TOOL.inputSchema,
   outputSchema: {
     type: 'object',
@@ -213,7 +209,7 @@ const PREVIEW_TOOL: McpTool = {
       graph_snapshot: {
         type: 'object',
         description:
-          'State captured with the PNG, including equations, parameter values, image size, and view or camera.',
+          'State captured with the PNG, including equations, parameter values, image size, and per-panel 2D view ranges or 3D camera and coordinate_bounds.',
       },
     },
     required: ['valid', 'url', 'share_url', 'rows', 'rendered'],
@@ -384,13 +380,11 @@ async function handleRpc(req: RpcRequest, ctx: RpcContext): Promise<object | nul
         capabilities: { tools: {}, resources: {} },
         serverInfo: { name: 'equation', title: 'Equation.io', version: '1.0.1' },
         instructions:
-          'Graphing calculator whose entire state lives in the URL. ' +
+          'ByteMath interactive 2D/3D graphing server whose graph state lives in its equations list and URL. ' +
           (ctx.previewGraph
-            ? 'Use render_graph_preview to inspect and revise draft images before calling show_graph with the final equations. '
+            ? 'Use render_graph_preview to visually inspect and refine draft graphs before calling show_graph with the final equations. '
             : '') +
-          'show_graph displays an interactive graph in the conversation. encode_graph_url validates equations and creates a share link without displaying a widget. decode_graph_url decodes a link the user shares so you can edit their graph. Before writing non-trivial equations, read the "syntax" resource: the full language reference, also served at ' +
-          origin +
-          '/llms.txt',
+          'Use show_graph to display an interactive graph in the conversation, encode_graph_url to validate or build links without a widget, and decode_graph_url to read an existing link before editing.',
       });
     }
     case 'ping':

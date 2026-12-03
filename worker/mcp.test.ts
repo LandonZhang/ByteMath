@@ -775,16 +775,12 @@ describe('syntax resource', () => {
   });
 
   it('keeps tool descriptions short enough to survive client truncation', async () => {
-    // The old inline syntax manual pushed encode_graph_url past 2.5KB and a client
-    // truncated it mid-sentence, cutting exactly the differentiating features.
-    // The manual lives in the resource now; the description must stay short.
+    // Keep tool descriptions concise and capability-focused so clients never
+    // truncate them mid-sentence.
     const { body } = await rpc('tools/list');
     for (const tool of body.result.tools) {
-      // Allow the longer tool names without changing the original descriptions.
       expect(tool.description.length).toBeLessThan(1610);
     }
-    const create = body.result.tools.find((t: { name: string }) => t.name === 'encode_graph_url');
-    expect(create.description).toContain('llms.txt'); // points at the full reference
   });
 });
 
